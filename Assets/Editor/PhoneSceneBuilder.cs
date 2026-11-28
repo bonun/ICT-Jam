@@ -5,6 +5,8 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.UI;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.UI;
 using L = FeedLayout;
 
@@ -41,9 +43,17 @@ public static class PhoneSceneBuilder
         HandArt.Reset();                              // re-read layout.json in case the art was regenerated
         var art = new Art();
         // Canvas size and phone positions come from the art layout (1920 x 1080, phones at +-390).
-        var scene = NewScene(out var canvas, HandArt.L.canvas.Rect.size);
+        // Screen Space - Camera canvas, so URP post-processing (CA, lens, bloom, glitch) reaches the UI.
+        var scene = NewScene(out var canvas, HandArt.L.canvas.Rect.size, cameraCanvas: true);
         float px = HandArt.L.phoneX;
         Camera.main.backgroundColor = L.Background;   // flat collage blue behind the halftone cut-outs
+
+        // Game feel: volume profile, glitch pass and VFX material (created once, reused after).
+        var feel = FeelSetup.Ensure();
+        var volumeGO = new GameObject("FeelVolume", typeof(Volume));
+        var volume = volumeGO.GetComponent<Volume>();
+        volume.isGlobal = true;
+        volume.sharedProfile = feel.profile;
 
         // Items first: posts, comments and rewards all create their items from the catalog.
         catalog = canvas.gameObject.AddComponent<ItemCatalog>();
@@ -52,6 +62,14 @@ public static class PhoneSceneBuilder
         catalog.items = Items();
         var juice = canvas.gameObject.AddComponent<Juice>();
         juice.particleSprite = art.circle;
+        canvas.gameObject.AddComponent<FeelTime>();
+        var post = canvas.gameObject.AddComponent<FeelPost>();
+        post.volume = volume;
+        post.glitchFeature = feel.glitchFeature;
+        post.glitchMaterial = feel.glitchMaterial;
+        canvas.gameObject.AddComponent<PixelFx>().material = feel.pixelMaterial;
+        canvas.gameObject.AddComponent<FeelLab>();
+        Camera.main.gameObject.AddComponent<Sfx>();      // on the AudioListener: its low-pass filters everything
 
         var overlays = new List<GameObject>();
         foreach (var (name, x, side, levels) in new[]
@@ -74,6 +92,13 @@ public static class PhoneSceneBuilder
         grid.overlays = overlays.ToArray();
 
         MakeLevelProgress(canvas, art);
+
+        // Last child of the canvas, outside every phone's mask: the dragged item lives here.
+        var dragLayer = NewUI("DragLayer", canvas, Vector2.zero, Vector2.zero);
+        dragLayer.anchorMin = Vector2.zero; dragLayer.anchorMax = Vector2.one;
+        dragLayer.offsetMin = dragLayer.offsetMax = Vector2.zero;
+        dragLayer.gameObject.AddComponent<DragLayer>();
+        dragLayer.SetAsLastSibling();
 
         // Real bold weight instead of Unity's fake bold: every bold label uses Prompt-Bold.
         foreach (var t in canvas.GetComponentsInChildren<Text>(true))
@@ -266,7 +291,9 @@ public static class PhoneSceneBuilder
 
     // ------------------------------------------------------------------ scene and phone
 
-    static UnityEngine.SceneManagement.Scene NewScene(out Transform canvas, Vector2 referenceResolution)
+    /// <param name="cameraCanvas">Screen Space - Camera (needed for post-processing on the UI);
+    /// otherwise Screen Space - Overlay, which post-processing never touches.</param>
+    static UnityEngine.SceneManagement.Scene NewScene(out Transform canvas, Vector2 referenceResolution, bool cameraCanvas = false)
     {
         var scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
         var cam = Camera.main;
@@ -277,7 +304,15 @@ public static class PhoneSceneBuilder
         new GameObject("EventSystem", typeof(EventSystem), typeof(InputSystemUIInputModule));
 
         var canvasGO = new GameObject("Canvas", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
-        canvasGO.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
+        var c = canvasGO.GetComponent<Canvas>();
+        if (cameraCanvas)
+        {
+            c.renderMode = RenderMode.ScreenSpaceCamera;
+            c.worldCamera = cam;
+            c.planeDistance = 10f;
+            cam.GetUniversalAdditionalCameraData().renderPostProcessing = true;
+        }
+        else c.renderMode = RenderMode.ScreenSpaceOverlay;
         var scaler = canvasGO.GetComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
         scaler.referenceResolution = referenceResolution;
@@ -455,6 +490,15 @@ public static class PhoneSceneBuilder
         reel.progressFill = fill;
         reel.marquee = marquee;
         reel.disc = disc;
+        // Overlay pieces that pop in one after another when the post comes into view.
+        var order = new List<RectTransform>();
+        foreach (var path in new[] { "InfoBlock/AvatarRow/Avatar", "InfoBlock/AvatarRow/Username", "InfoBlock/AvatarRow/Follow",
+                                     "InfoBlock/Caption", "InfoBlock/Audio" })
+            if (overlay.Find(path) is RectTransform r) order.Add(r);
+        if (overlay.Find("ActionColumn") is RectTransform col)
+            foreach (RectTransform c in col) order.Add(c);
+        order.Add(disc);
+        reel.stagger = order.ToArray();
     }
 
     class Decal

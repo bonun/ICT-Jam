@@ -1,19 +1,24 @@
 using System.Collections;
-using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 
-public enum JuiceTier { Small, Medium, Large }
+public enum JuiceTier { Small, Medium, Large, Finale }
 
 /// <summary>
-/// One place that turns game events into feedback, so every event stays proportional
-/// (game-feel tiers):
-///   Small  : trauma 0.15, 4 particles, no flash         (like, item landing, reward sparkle)
-///   Medium : trauma 0.40, 10 particles, light flash       (correct item in a puzzle spot)
-///   Large  : trauma 0.85, 26 particles, flash, punch zoom (feed solved, level clear)
-/// Shake is a phone "haptic buzz": it moves the phone's visual body only, never the logic.
-/// Everything runs on unscaled time. There is no hit-stop: the game has no simulation running
-/// on Time.timeScale, so freezing time would freeze nothing; the punch zoom does that job.
+/// Turns game events into feedback bundles so the whole game stays proportional.
+/// Art direction: hand-drawn line VFX (LineFx: white + black outline, 3-frame boil), meme stamps,
+/// glitch/CA only on the Reels screens. Intensity hierarchy (climbs to the top once, at the end):
+///   Small  : tap, like, land, magnet, rubber band  sparks 0.12-0.18 s, squash, tick/thud, light trauma
+///   Medium : correct drop into a spot             focus lines + line fireworks + stamp ("FIXED!"),
+///                                                 0.05 s hitstop, phone punch + roll 2.5 deg,
+///                                                 camera punch 2.5 % / 0.18 s, screen CA, pop
+///   Large  : feeds 1-4 solved                     + short screen glitch hiding the picture swap,
+///                                                 bigger fireworks, pitch climbs with each solve
+///   Finale : last feed solved                     + 2-frame inverted two-tone impact frame, "SOLVED!"
+///                                                 splash, 0.35 s slow-mo, desaturate, muffled audio
+///   Wrong  : wrong item                           anger / ?! / X + meme word, no-shake, soft buzz.
+///                                                 No darkening, no glitch.
+/// Sound plays in the same frame as the flash, hitstop and CA.
 /// </summary>
 public class Juice : MonoBehaviour
 {
@@ -21,90 +26,289 @@ public class Juice : MonoBehaviour
 
     [Header("Accessibility")]
     [Range(0, 1)] public float shakeStrength = 1f;
-    [Tooltip("Replaces white flashes with a faint tint (photosensitivity).")]
+    [Tooltip("Impact frames, glitch and white flashes become a faint tint (photosensitivity).")]
     public bool reduceFlash;
-    [Tooltip("Turns off punch zoom, shake roll and the reels' slow zoom.")]
+    [Tooltip("No lens distortion, scroll CA, parallax, punch zoom, shake roll or reel slow zoom.")]
     public bool reduceMotion;
 
     [Header("Look")]
     public Sprite particleSprite;
     public Color[] sparkleColors = { Color.white, new Color(1f, 0.85f, 0.25f), new Color(0.35f, 0.85f, 1f) };
+    public Color hotColor = new Color(1f, 0.85f, 0.25f);
+    public Color wrongColor = new Color(1f, 0.25f, 0.3f);
 
-    static readonly (float trauma, int particles, float flash, float punch)[] Tiers =
-    {
-        (0.15f, 4, 0f, 0f),
-        (0.40f, 10, 0.22f, 0f),
-        (0.85f, 26, 0.45f, 0.04f),
-    };
+    [Header("Timing")]
+    public float hitstop = 0.05f;
+    [Tooltip("Camera punch-in on a correct drop (fraction of the view), back over cameraPunchTime.")]
+    public float cameraPunch = 0.025f;
+    public float cameraPunchTime = 0.18f;
+    [Tooltip("Phone roll kick on a correct drop, degrees.")]
+    public float punchRoll = 2.5f;
 
-    readonly List<Particle> live = new List<Particle>();
-    class Particle { public RectTransform rt; public Image img; public Vector2 v; public float life, age, spin; public Color c; }
+    [Header("Words")]
+    public string[] correctWords = { "FIXED!", "เนียน!", "ใช่เลย!", "NICE!" };
+    public string[] wrongWords = { "ผิดอัน!", "เอ๊ะ?", "ไม่ใช่!", "NOPE" };
+    public string finaleWord = "SOLVED!";
+    public float slowMoScale = 0.25f;
+    public float slowMoHold = 0.35f;
+    [Tooltip("Finale impact frame: 2 frames of inverted two-tone (FeelGlitch _Invert).")]
+    public float impactFrameTime = 0.034f;
+    [Tooltip("Glitch on the finale solve (the impact frame already sells it).")]
+    public float finaleGlitch = 0.2f;
+
+    float lastLike = -10f;
+    int likeCombo;
 
     void Awake() => Instance = this;
 
-    /// <summary>Fire the bundle for an event at a UI element (finds its phone for shake/flash).</summary>
+    // ---------------------------------------------------------------- events
+
+    /// <summary>Legacy entry point: maps a tier to the matching bundle.</summary>
     public static void Feedback(JuiceTier tier, RectTransform at, params Color[] colors)
     {
-        if (Instance) Instance.Fire(tier, at, colors);
+        switch (tier)
+        {
+            case JuiceTier.Small: Small(at, colors); break;
+            case JuiceTier.Medium: Correct(at, Vector2.zero, null); break;
+            default: Solved(at, 0, tier == JuiceTier.Finale); break;
+        }
     }
 
-    void Fire(JuiceTier tier, RectTransform at, Color[] colors)
+    /// <summary>Small generic pop: a few debris squares and a light buzz.</summary>
+    public static void Small(RectTransform at, params Color[] colors)
     {
-        if (!at) return;
-        var t = Tiers[(int)tier];
+        if (!Instance || !at) return;
         var phone = at.GetComponentInParent<PhoneScreen>();
+        LineFx.Spark(Space(at, phone), at.position, 80f, false);
+        Shake(phone, 0.12f);
+    }
+
+    public static void Like(RectTransform icon, Color color)
+    {
+        if (!Instance || !icon) return;
+        var s = Instance;
+        s.likeCombo = Time.unscaledTime - s.lastLike < 1.5f ? s.likeCombo + 1 : 0;     // consecutive likes climb
+        s.lastLike = Time.unscaledTime;
+        var phone = icon.GetComponentInParent<PhoneScreen>();
+        LineFx.Spark(Space(icon, phone), icon.position, 110f);
+        if (s.likeCombo >= 2) LineFx.Icon(Space(icon, phone), icon.position, LineFx.Kind.Star, 40f, 0.3f, color);
+        Sfx.Play("chime", 1f + 0.07f * Mathf.Min(s.likeCombo, 8), 0.6f);
+    }
+
+    public static void Pickup(RectTransform item)
+    {
+        if (!Instance || !item) return;
+        var phone = item.GetComponentInParent<PhoneScreen>();
+        Shake(phone, 0.08f);
+        var space = DragLayer.Instance ? DragLayer.Instance.Rect : Space(item, phone);   // never clipped
+        float size = Mathf.Max(item.rect.width, item.rect.height) * item.lossyScale.x / Mathf.Max(0.0001f, space.lossyScale.x);
+        LineFx.Circle(space, item.position, size * 1.5f, 0.16f);
+        LineFx.Spark(space, item.position, size * 1.9f);
+        Sfx.Play("tick", 0.8f, 0.7f);
+    }
+
+    public static void Land(RectTransform item)
+    {
+        if (!Instance || !item) return;
+        var phone = item.GetComponentInParent<PhoneScreen>();
+        LineFx.Spark(Space(item, phone), item.position, 120f, false);
+        Shake(phone, 0.1f);
+        Sfx.Play("thud", 1.1f, 0.8f);
+    }
+
+    /// <summary>The dragged item crossed into the other phone.</summary>
+    public static void BorderCross(PhoneScreen to)
+    {
+        if (!Instance || !to) return;
+        Instance.StartCoroutine(Instance.Flash(to.Rect, Instance.reduceFlash ? 0.04f : 0.08f, 0.12f));
+        Sfx.Play("whoosh", 1.15f, 0.5f);
+    }
+
+    /// <summary>The item came close to the spot that wants it.</summary>
+    public static void Magnet(RectTransform spot)
+    {
+        if (!Instance || !spot) return;
+        Tween.PunchScale(spot, 0.12f, 0.18f, true);
+        Sfx.Play("tick", 1.5f, 0.8f);
+    }
+
+    /// <summary>Medium: the right item went into a puzzle spot. dir = the drag direction.</summary>
+    public static void Correct(RectTransform spot, Vector2 dir, Image itemArt)
+    {
+        if (!Instance || !spot) return;
+        var s = Instance;
+        var phone = spot.GetComponentInParent<PhoneScreen>();
+        var space = Space(spot, phone);
+        float w = Mathf.Max(spot.rect.width, spot.rect.height);
+        FeelTime.Hitstop(s.hitstop);                                                             // hitstop
         if (phone)
         {
-            var shake = phone.GetComponentInParent<PhoneShake>();
-            if (shake) shake.AddTrauma(t.trauma * shakeStrength, reduceMotion);
-            if (t.flash > 0) StartCoroutine(Flash(phone.Rect, reduceFlash ? 0.08f : t.flash));
+            var body = phone.GetComponentInParent<PhoneShake>();
+            if (body)
+            {
+                body.Punch(dir.sqrMagnitude > 0.01f ? dir : Vector2.down, 14f * s.shakeStrength);
+                if (!s.reduceMotion) body.PunchRotation((Random.value < 0.5f ? -1f : 1f) * s.punchRoll * s.shakeStrength);
+            }
         }
-        var space = phone ? phone.Rect : (RectTransform)at.root;
-        Emit(space, at.position, t.particles, colors.Length > 0 ? colors : sparkleColors,
-             tier == JuiceTier.Large ? 520f : 300f, tier == JuiceTier.Small ? 10f : 14f);
-        if (t.punch > 0 && !reduceMotion && phone) StartCoroutine(Punch(phone.CurrentPage, t.punch));
+        Shake(phone, 0.3f);
+        CameraPunch(s.cameraPunch);
+        LineFx.FocusLines(space, spot.position, Mathf.Max(420f, w * 3.2f), 0.3f);
+        LineFx.Fireworks(space, spot.position, Mathf.Max(260f, w * 2.2f), 0.4f, s.hotColor);
+        LineFx.Circle(space, spot.position, w * 1.4f, 0.14f, false);
+        LineFx.Stamp(space, spot.position + Vector3.up * w * 0.75f * spot.lossyScale.y, Pick(s.correctWords), 210f, 0.6f,
+                     s.hotColor);
+        FeelPost.Spike(FeelPost.Ch.CA, 0.5f, 0.15f);                                             // screens only
+        Sfx.Play("pop", 1f);
     }
 
-    /// <summary>Burst of little shapes from a world position, clipped to <paramref name="space"/>.</summary>
-    public void Emit(RectTransform space, Vector3 worldPos, int count, Color[] colors, float speed, float size)
+    /// <summary>Wrong item: a funny reaction (anger mark / ?! / X + meme word), "no" shake, soft buzz.
+    /// No darkening and no glitch: it's a joke, not a punishment.</summary>
+    public static void Wrong(RectTransform spot, Image itemArt)
     {
-        for (int i = 0; i < count; i++)
+        if (!Instance || !spot) return;
+        var s = Instance;
+        var phone = spot.GetComponentInParent<PhoneScreen>();
+        var space = Space(spot, phone);
+        Vector3 at = itemArt ? itemArt.rectTransform.position : spot.position;
+        if (phone)
         {
-            var go = new GameObject("fx", typeof(RectTransform));
-            var rt = (RectTransform)go.transform;
-            rt.SetParent(space, false);
-            rt.position = worldPos;
-            float s = size * Random.Range(0.6f, 1.3f);
-            rt.sizeDelta = new Vector2(s, s);
-            var img = go.AddComponent<Image>();
-            img.sprite = particleSprite; img.raycastTarget = false;
-            var c = colors[Random.Range(0, colors.Length)];
-            img.color = c;
-            float a = Random.Range(0f, Mathf.PI * 2f);
-            var v = new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * speed * Random.Range(0.45f, 1f) + Vector2.up * speed * 0.35f;
-            live.Add(new Particle { rt = rt, img = img, v = v, life = Random.Range(0.45f, 0.75f), spin = Random.Range(-360f, 360f), c = c });
+            var body = phone.GetComponentInParent<PhoneShake>();
+            if (body) body.Punch(Vector2.right, 6f * s.shakeStrength);
         }
+        // Reactions go on the top layer: the item may be over the gap or the other phone.
+        var top = DragLayer.Instance ? DragLayer.Instance.Rect : space;
+        float u = top.lossyScale.x;
+        int pick = Random.Range(0, 3);
+        var kind = pick == 0 ? LineFx.Kind.Anger : pick == 1 ? LineFx.Kind.Huh : LineFx.Kind.Cross;
+        LineFx.Icon(top, at + new Vector3(55f, 55f, 0f) * u, kind, 70f, 0.32f,
+                    kind == LineFx.Kind.Anger || kind == LineFx.Kind.Cross ? s.wrongColor : Color.white);
+        LineFx.Pop(top, at + new Vector3(-10f, 20f, 0f) * u, LineFx.Kind.Scribble, 110f, 0.3f, null, Random.Range(-10f, 10f), true);
+        LineFx.Stamp(top, at + new Vector3(0f, -85f, 0f) * u, Pick(s.wrongWords), 170f, 0.35f, Color.white, s.wrongColor);
+        Sfx.Play("buzz", 1f, 0.7f);
     }
 
-    void Update()
+    /// <summary>Large (index 0-3) or Finale (last): a feed's puzzle is solved.</summary>
+    public static void Solved(RectTransform spot, int index, bool finale)
     {
-        float dt = Time.unscaledDeltaTime;
-        for (int i = live.Count - 1; i >= 0; i--)
+        if (!Instance || !spot) return;
+        var s = Instance;
+        var phone = spot.GetComponentInParent<PhoneScreen>();
+        var space = Space(spot, phone);
+        LineFx.Fireworks(space, spot.position, Mathf.Max(380f, spot.rect.width * 3f), 0.55f, s.hotColor);
+        LineFx.Fireworks(space, spot.position, Mathf.Max(260f, spot.rect.width * 2f), 0.45f, Color.white);
+        for (int i = 0; i < 8; i++)
+            LineFx.Throw(space, spot.position, i % 2 == 0 ? LineFx.Kind.Star : LineFx.Kind.Spark,
+                         Random.insideUnitCircle.normalized * Random.Range(250f, 520f) + Vector2.up * 220f,
+                         Random.Range(34f, 54f), Random.Range(0.45f, 0.7f), s.sparkleColors[i % s.sparkleColors.Length]);
+        // Glitch hides the picture swap. On the finale the impact frame does that job, so the
+        // glitch stays light there (stacked on the impact frame it was unreadable).
+        FeelPost.Spike(FeelPost.Ch.Glitch, finale ? s.finaleGlitch : 0.5f, 0.12f);
+        FeelPost.Spike(FeelPost.Ch.CA, finale ? 0.35f : 0.6f, 0.2f);
+        Shake(phone, 0.45f);
+        Sfx.Play("chime", 1f + 0.07f * index);                            // climbs with each solve
+
+        if (!finale) return;
+
+        // Finale: 2-frame inverted two-tone impact frame (Persona-style), the splash stamp,
+        // then slow-mo with grading and muffled sound.
+        if (!s.reduceFlash)
         {
-            var p = live[i];
-            p.age += dt;
-            if (p.age >= p.life || !p.rt) { if (p.rt) Destroy(p.rt.gameObject); live.RemoveAt(i); continue; }
-            p.v += Vector2.down * 900f * dt;                 // gravity
-            p.v *= 1f - 2.2f * dt;                           // drag
-            p.rt.anchoredPosition += p.v * dt;
-            p.rt.Rotate(0, 0, p.spin * dt);
-            float k = p.age / p.life;
-            p.rt.localScale = Vector3.one * (1f - k * k);
-            p.img.color = new Color(p.c.r, p.c.g, p.c.b, 1f - k);
+            FeelPost.Hold(FeelPost.Ch.Invert, 1f, 0f);
+            Tween.Delay(s, s.impactFrameTime, () => FeelPost.Hold(FeelPost.Ch.Invert, 0f, 0f), true);
         }
+        var top = DragLayer.Instance ? DragLayer.Instance.Rect : space;
+        Tween.Delay(s, s.impactFrameTime + 0.01f, () =>
+            LineFx.Stamp(top, top.position, s.finaleWord, 520f, 1.1f, Color.white, null, -8f), true);
+        FeelTime.Hitstop(0.1f);
+        Tween.Delay(s, 0.1f, () =>
+        {
+            FeelTime.SlowMo(s.slowMoScale, s.slowMoHold);
+            FeelPost.Hold(FeelPost.Ch.Saturation, -60f, 0.06f);
+            FeelPost.Hold(FeelPost.Ch.Filter, 1f, 0.06f);
+            FeelPost.Hold(FeelPost.Ch.Vignette, 0.27f, 0.06f);             // base 0.18 + 0.27 = 0.45
+            Sfx.SlowMo(s.slowMoHold);
+            Sfx.Play("riser", 1f, 0.8f);
+            Tween.Delay(s, s.slowMoHold + 0.06f, () => FeelPost.Release(0.3f), true);
+        }, true);
+        foreach (var p in FindObjectsByType<PhoneScreen>(FindObjectsInactive.Exclude)) Shake(p, 0.6f);
     }
 
-    IEnumerator Flash(RectTransform screen, float peak)
+    /// <summary>A reward item popped in: three sparkles in sequence, climbing in pitch.</summary>
+    public static void Reward(RectTransform item)
+    {
+        if (!Instance || !item) return;
+        var s = Instance;
+        var phone = item.GetComponentInParent<PhoneScreen>();
+        var space = Space(item, phone);
+        FeelQueue.Run(3, 0.09f, i =>
+        {
+            if (!item) return;
+            var off = (Vector3)(Random.insideUnitCircle * 50f) * item.lossyScale.x;
+            LineFx.Pop(space, item.position + off, LineFx.Kind.Star, 44f, 0.3f, s.hotColor, Random.Range(-20f, 20f));
+            Sfx.Play("tick", 1.3f + 0.15f * i, 0.7f);
+        });
+    }
+
+    /// <summary>The reel settled on a new post.</summary>
+    public static void PageLanded(PhoneScreen phone)
+    {
+        if (!Instance || !phone) return;
+        Sfx.Play("tick", 1.05f, 0.45f);
+    }
+
+    /// <summary>Released past the first/last post: small directional boing + thud.</summary>
+    public static void EdgeBoing(PhoneScreen phone, float dir)
+    {
+        if (!Instance || !phone) return;
+        var body = phone.GetComponentInParent<PhoneShake>();
+        if (body) body.Punch(new Vector2(0, -dir), 6f * Instance.shakeStrength);
+        Sfx.Play("thud", 0.9f, 0.6f);
+    }
+
+    public static void Sheet(PhoneScreen phone, bool open)
+    {
+        if (!Instance || !phone) return;
+        var body = phone.GetComponentInParent<PhoneShake>();
+        if (body) body.Push(open ? 0.97f : 1f);
+        Sfx.Play("whoosh", open ? 1f : 1.2f, 0.45f);
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    static RectTransform Space(RectTransform at, PhoneScreen phone) => phone ? phone.Rect : (RectTransform)at.root;
+
+    static void Shake(PhoneScreen phone, float trauma)
+    {
+        if (!phone || !Instance) return;
+        var body = phone.GetComponentInParent<PhoneShake>();
+        if (body) body.AddTrauma(trauma * Instance.shakeStrength, Instance.reduceMotion);
+    }
+
+    static string Pick(string[] words) => words == null || words.Length == 0 ? "!" : words[Random.Range(0, words.Length)];
+
+    /// <summary>Camera punch-in: the view shrinks by amount, then eases back (real time).</summary>
+    public static void CameraPunch(float amount)
+    {
+        var cam = Camera.main;
+        if (!cam || !Instance || Instance.reduceMotion || amount <= 0f) return;
+        var s = Instance;
+        if (!s.camBaseSet) { s.camBase = cam.orthographic ? cam.orthographicSize : cam.fieldOfView; s.camBaseSet = true; }
+        float b = s.camBase;
+        Tween.Run(s, "camPunch", s.cameraPunchTime, k =>
+        {
+            float v = b * (1f - amount * (1f - k));
+            if (cam.orthographic) cam.orthographicSize = v; else cam.fieldOfView = v;
+        }, Ease.OutCubic, true, 0f, () => { if (cam.orthographic) cam.orthographicSize = b; else cam.fieldOfView = b; });
+    }
+    float camBase; bool camBaseSet;
+
+    static Vector2 Viewport(Vector3 world)
+    {
+        var cam = Camera.main;
+        return cam ? (Vector2)cam.WorldToViewportPoint(world) : new Vector2(0.5f, 0.5f);
+    }
+
+    IEnumerator Flash(RectTransform screen, float peak, float time)
     {
         var go = new GameObject("Flash", typeof(RectTransform));
         var rt = (RectTransform)go.transform;
@@ -112,30 +316,11 @@ public class Juice : MonoBehaviour
         rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one; rt.offsetMin = rt.offsetMax = Vector2.zero;
         var img = go.AddComponent<Image>();
         img.raycastTarget = false;
-        const float time = 0.18f;
         for (float e = 0; e < time; e += Time.unscaledDeltaTime)
         {
             img.color = new Color(1, 1, 1, peak * (1f - e / time));
             yield return null;
         }
         Destroy(go);
-    }
-
-    // Punch zoom on the post's picture: sells the big moment without touching item positions.
-    IEnumerator Punch(RectTransform page, float amount)
-    {
-        // Reels own the picture's scale (slow zoom); let them add the punch on top.
-        var reel = page ? page.GetComponent<ReelPlayback>() : null;
-        if (reel) { reel.Punch(amount); yield break; }
-        var pic = page ? page.Find("Picture") : null;
-        if (!pic) yield break;
-        var start = pic.localScale;
-        for (float e = 0; e < 0.35f; e += Time.unscaledDeltaTime)
-        {
-            float k = e / 0.35f;
-            pic.localScale = start * (1f + amount * Mathf.Sin(Mathf.Min(1f, k * 3f) * Mathf.PI * 0.5f) * (1f - k));
-            yield return null;
-        }
-        pic.localScale = start;
     }
 }

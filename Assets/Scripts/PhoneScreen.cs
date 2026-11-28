@@ -66,6 +66,7 @@ public class PhoneScreen : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndD
         if (index != CurrentIndex)
         {
             CurrentIndex = index;
+            landing = true;                                      // tick when the reel settles there
             onPageChanged?.Invoke(index);
         }
     }
@@ -75,31 +76,90 @@ public class PhoneScreen : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndD
 
     [Header("Feel")]
     [Tooltip("Spring stiffness of the snap. Higher = snappier.")]
-    public float springStiffness = 240f;
+    public float springStiffness = 300f;
     [Tooltip("1 = no overshoot; lower = a little bounce past the post.")]
-    [Range(0.3f, 1f)] public float springDamping = 0.68f;
+    [Range(0.3f, 1f)] public float springDamping = 0.7f;
     [Tooltip("How much a drag past the first/last post still moves (rubber band).")]
     [Range(0f, 1f)] public float rubberBand = 0.3f;
+    [Tooltip("Posts leaving the centre shrink to this and dim (depth while scrolling).")]
+    public float depthScale = 0.94f;
+    [Range(0f, 1f)] public float depthDim = 0.45f;
+    [Tooltip("The caption/buttons overlay moves this much faster than the picture (parallax).")]
+    public float overlayParallax = 0.12f;
+    [Tooltip("Scroll speed (units/s) below which there is no chromatic aberration.")]
+    public float caDeadzone = 1200f;
+    [Tooltip("Most chromatic aberration a scroll can add (drops/impacts go much higher).")]
+    public float caMax = 0.1f;
 
     float velocity, lastDragY, lastDragTime;
+    bool landing;
+    Canvas rootCanvas;
+
+    // Pixels per canvas unit (works for Overlay and Camera canvases alike).
+    float PixelsPerUnit
+    {
+        get
+        {
+            if (!rootCanvas) { var c = GetComponentInParent<Canvas>(); rootCanvas = c ? c.rootCanvas : null; }
+            return rootCanvas && rootCanvas.scaleFactor > 0f ? rootCanvas.scaleFactor : 1f;
+        }
+    }
+
+    static bool Calm => Juice.Instance && Juice.Instance.reduceMotion;
 
     // Spring toward the current post. It starts with the flick's speed, so the reel carries on
     // the way your finger was moving and settles with a slight bounce.
     void Update()
     {
-        if (!content || swiping) return;
-        float target = CurrentIndex * Height;
-        float y = content.anchoredPosition.y;
-        float dt = Mathf.Min(Time.unscaledDeltaTime, 1f / 30f);
-        float c = 2f * Mathf.Sqrt(springStiffness) * springDamping;
-        for (int i = 0; i < 4; i++)                                   // substeps: stable at low fps
+        if (!content) return;
+        if (!swiping)
         {
-            float h = dt / 4f;
-            velocity += (springStiffness * (target - y) - c * velocity) * h;
-            y += velocity * h;
+            float target = CurrentIndex * Height;
+            float y = content.anchoredPosition.y;
+            float dt = Mathf.Min(Time.unscaledDeltaTime, 1f / 30f);
+            float c = 2f * Mathf.Sqrt(springStiffness) * springDamping;
+            for (int i = 0; i < 4; i++)                               // substeps: stable at low fps
+            {
+                float h = dt / 4f;
+                velocity += (springStiffness * (target - y) - c * velocity) * h;
+                y += velocity * h;
+            }
+            if (Mathf.Abs(y - target) < 0.3f && Mathf.Abs(velocity) < 5f) { y = target; velocity = 0f; }
+            content.anchoredPosition = new Vector2(0, y);
+            if (landing && Mathf.Abs(y - target) < 3f && Mathf.Abs(velocity) < 40f)
+            {
+                landing = false;
+                Juice.PageLanded(this);
+            }
         }
-        if (Mathf.Abs(y - target) < 0.3f && Mathf.Abs(velocity) < 5f) { y = target; velocity = 0f; }
-        content.anchoredPosition = new Vector2(0, y);
+
+        // Speed feel: a touch of chromatic aberration, only on a hard fling and capped low
+        // so captions stay readable.
+        float speed = Mathf.Abs(velocity);
+        if (speed > caDeadzone) FeelPost.ScrollCA(Mathf.Min(caMax, (speed - caDeadzone) / 3000f * caMax));
+
+        ApplyDepth();
+    }
+
+    // Each post shrinks and dims as it leaves the centre; its overlay slides a bit faster than
+    // the picture (parallax), which reads as depth without revealing gaps at the edges.
+    void ApplyDepth()
+    {
+        float h = Height;
+        if (h <= 0f) return;
+        for (int i = 0; i < content.childCount; i++)
+        {
+            var page = (RectTransform)content.GetChild(i);
+            float offset = (content.anchoredPosition.y - i * h) / h;        // 0 = centred
+            float d = Mathf.Clamp01(Mathf.Abs(offset));
+            float s = Calm ? 1f : Mathf.Lerp(1f, depthScale, d);
+            page.localScale = new Vector3(s, s, 1f);
+            var group = page.GetComponent<CanvasGroup>();
+            if (!group) group = page.gameObject.AddComponent<CanvasGroup>();
+            group.alpha = 1f - depthDim * d;
+            var overlay = page.Find("Overlay") as RectTransform;
+            if (overlay) overlay.anchoredPosition = new Vector2(0, Calm ? 0f : offset * h * overlayParallax);
+        }
     }
 
     // Drags that start on the picture (not on an item) scroll the reel.
@@ -119,8 +179,7 @@ public class PhoneScreen : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndD
     public void OnDrag(PointerEventData e)
     {
         if (!swiping) return;
-        float scale = Rect.lossyScale.y == 0 ? 1 : Rect.lossyScale.y;
-        float dy = (e.position.y - dragStartY) / scale;
+        float dy = (e.position.y - dragStartY) / PixelsPerUnit;
         DragOffset = dy;
         float y = startContentY + dy, max = (PageCount - 1) * Height;
         if (!loop)
@@ -143,9 +202,12 @@ public class PhoneScreen : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndD
         if (!swiping) return;
         swiping = false;
         DragOffset = 0;
-        float scale = Rect.lossyScale.y == 0 ? 1 : Rect.lossyScale.y;
-        float dy = (e.position.y - dragStartY) / scale;
+        float dy = (e.position.y - dragStartY) / PixelsPerUnit;
         float speed = dy / Mathf.Max(0.01f, Time.unscaledTime - dragStartTime);
+
+        // Released past the first/last post: a small boing.
+        float y = content.anchoredPosition.y, max = (PageCount - 1) * Height;
+        if (!loop && (y < -8f || y > max + 8f)) Juice.EdgeBoing(this, y < 0f ? -1f : 1f);
 
         if (dy > Height * swipeThreshold || speed > flickSpeed) Next();          // swipe up -> next
         else if (dy < -Height * swipeThreshold || speed < -flickSpeed) Previous(); // swipe down -> back

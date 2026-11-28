@@ -37,16 +37,33 @@ public class ItemCatalog : MonoBehaviour
     public static DraggableItem Create(ItemDef def, Transform parent, Font font, Sprite tile)
     {
         if (def == null) { Debug.LogError("Unknown item"); return null; }
+        // Root = logic: an invisible hit area that follows the finger exactly.
         var go = new GameObject("Item_" + def.id, typeof(RectTransform));
         var rt = (RectTransform)go.transform;
         rt.SetParent(parent, false);
         rt.sizeDelta = def.size;
+        var hit = go.AddComponent<Image>();
+        hit.color = Color.clear;
 
-        var img = go.AddComponent<Image>();
+        // Visual = look: lags behind the root (ItemVisual), with its own shadow under the art.
+        var visualRt = Child("Visual", rt);
+        var visual = visualRt.gameObject.AddComponent<ItemVisual>();
+        var shadowRt = Child("Shadow", visualRt);
+        var shadow = shadowRt.gameObject.AddComponent<Image>();
+        shadow.raycastTarget = false;
+        shadow.color = new Color(0, 0, 0, 0.18f);
+        var artRt = Child("Art", visualRt);
+        var img = artRt.gameObject.AddComponent<Image>();
+        img.raycastTarget = false;
+        visual.art = img;
+        visual.shadow = shadowRt;
+
         if (def.sprite)
         {
             img.sprite = def.sprite;
             img.preserveAspect = true;
+            shadow.sprite = def.sprite;
+            shadow.preserveAspect = true;
         }
         else
         {
@@ -55,13 +72,16 @@ public class ItemCatalog : MonoBehaviour
             img.type = Image.Type.Sliced;
             img.pixelsPerUnitMultiplier = 31f / 20f;
             img.color = def.color;
-            var outline = go.AddComponent<Outline>();
+            shadow.sprite = tile;
+            shadow.type = Image.Type.Sliced;
+            shadow.pixelsPerUnitMultiplier = 31f / 20f;
+            var outline = artRt.gameObject.AddComponent<Outline>();
             outline.effectColor = Color.white;
             outline.effectDistance = new Vector2(3, -3);
 
             var label = new GameObject("Label", typeof(RectTransform));
             var lrt = (RectTransform)label.transform;
-            lrt.SetParent(rt, false);
+            lrt.SetParent(artRt, false);
             lrt.anchorMin = Vector2.zero; lrt.anchorMax = Vector2.one;
             lrt.offsetMin = new Vector2(6, 6); lrt.offsetMax = new Vector2(-6, -6);
             var t = label.AddComponent<Text>();
@@ -74,6 +94,16 @@ public class ItemCatalog : MonoBehaviour
 
         var item = go.AddComponent<DraggableItem>();
         item.itemId = def.id;
+        item.visual = visual;
         return item;
+    }
+
+    static RectTransform Child(string name, RectTransform parent)
+    {
+        var c = (RectTransform)new GameObject(name, typeof(RectTransform)).transform;
+        c.SetParent(parent, false);
+        c.anchorMin = Vector2.zero; c.anchorMax = Vector2.one;
+        c.offsetMin = c.offsetMax = Vector2.zero;
+        return c;
     }
 }

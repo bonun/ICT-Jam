@@ -60,7 +60,7 @@ public class LikeButton : MonoBehaviour, IPointerClickHandler
         if (animate && liked)
         {
             Pop();
-            if (icon) Juice.Feedback(JuiceTier.Small, icon.rectTransform, onColor, Color.white);
+            if (icon) Juice.Like(icon.rectTransform, onColor);
         }
     }
 

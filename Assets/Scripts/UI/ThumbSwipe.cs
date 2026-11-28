@@ -197,6 +197,32 @@ public class ThumbSwipe : MonoBehaviour
         // Pressing flattens the pad a little.
         rt.localScale = new Vector3(1f + 0.05f * press, length * (1f - 0.03f * press), 1f);
         rt.localRotation = Quaternion.Euler(0, 0, angle);
+        Streak();
+    }
+
+    // ---- Swipe streak (the game's "slash") ----
+
+    [Header("Streak")]
+    [Tooltip("Pixel streak left on the glass by the thumb tip while it presses and moves.")]
+    public bool streak = true;
+    public Color streakColor = new Color(0.55f, 0.85f, 1f, 0.9f);
+    public float streakWidth = 28f;
+    Vector3 lastTip;
+    bool hasTip;
+
+    void Streak()
+    {
+        if (!streak || !phone) return;
+        Vector3 tip = rt.TransformPoint(new Vector3(0f, tipDistance * 0.95f, 0f));
+        // On the glass = pressing, and the tip inside the screen rect (tested in the screen's
+        // own space: no camera/screen-pixel conversion that can disagree with the canvas mode).
+        Vector2 local = phone.Rect.InverseTransformPoint(tip);
+        bool onGlass = press > 0.3f && phone.Rect.rect.Contains(local);
+        if (!onGlass) { hasTip = false; return; }
+        float unit = Mathf.Max(0.0001f, phone.Rect.lossyScale.x);
+        if (hasTip && (tip - lastTip).magnitude / unit > 6f)
+            LineFx.Dash(phone.Rect, lastTip, tip, streakWidth * 0.6f, 0.25f);
+        if (!hasTip || (tip - lastTip).magnitude / unit > 6f) { lastTip = tip; hasTip = true; }
     }
 
     /// Expanding, fading circle where the thumb tip touches the glass.

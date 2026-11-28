@@ -46,6 +46,7 @@ public class CommentSheet : MonoBehaviour
         gameObject.SetActive(true);
         BuildRows();
         IsOpen = true;
+        Juice.Sheet(phone, true);                                // phone pushes back, whoosh
         if (phone) phone.Locked = true;
         if (scroll) scroll.verticalNormalizedPosition = 1f;
         if (anim == null) panel.anchoredPosition = new Vector2(0, HiddenY);
@@ -56,6 +57,7 @@ public class CommentSheet : MonoBehaviour
     {
         if (!IsOpen) return;
         IsOpen = false;
+        Juice.Sheet(phone, false);
         Animate(HiddenY, 0f, closeTime, () =>
         {
             if (phone) phone.Locked = false;

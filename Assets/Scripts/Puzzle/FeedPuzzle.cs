@@ -6,7 +6,12 @@ using UnityEngine.UI;
 /// <summary>
 /// The puzzle of one feed post. Solved when the right item is dropped on its DropTarget
 /// (and, for the Hero post, when the restored like button is then pressed).
-/// On solve: the picture swaps to its solved version, a burst plays and the reward item pops in.
+/// Solve timeline (real time):
+///   0.00  Medium juice already fired by the DropTarget (flash, hitstop, punch)
+///   0.12  Large juice (feeds 1-4) or Finale (last feed); a short glitch starts
+///   0.16  picture swaps to its solved version, hidden inside the glitch
+///   +     reward item pops in after the burst (later on the Finale, after the slow-mo)
+/// While this runs, THIS post ignores input for 0.45 s; the other phone and swiping still work.
 /// </summary>
 public class FeedPuzzle : MonoBehaviour
 {
@@ -32,6 +37,8 @@ public class FeedPuzzle : MonoBehaviour
     [Tooltip("Item that pops in when solved (kept inactive until then).")]
     public RectTransform reward;
     public Sprite burstSprite;
+    [Tooltip("How long this post ignores input while it solves.")]
+    public float lockTime = 0.45f;
 
     public UnityEvent onSolved = new UnityEvent();
     public bool Solved { get; private set; }
@@ -58,16 +65,47 @@ public class FeedPuzzle : MonoBehaviour
     {
         if (Solved) return;
         Solved = true;
+        var progress = LevelProgress.Instance;
+        int index = progress ? progress.SolvedCount : 0;
+        bool finale = progress && index + 1 >= progress.Total;
+        StartCoroutine(Lock());
+        StartCoroutine(SolveRoutine(index, finale));
+    }
+
+    IEnumerator SolveRoutine(int index, bool finale)
+    {
+        var at = target ? target.Rect : (RectTransform)transform;
+        yield return new WaitForSecondsRealtime(0.12f);
+        Juice.Solved(at, index, finale);
+        yield return new WaitForSecondsRealtime(0.04f);          // inside the glitch: swap unseen
         if (picture && solvedPicture) picture.sprite = solvedPicture;
         if (pictureLabel && !string.IsNullOrEmpty(solvedLabel)) pictureLabel.text = solvedLabel;
         Set(showOnSolve, true);
         Set(hideOnSolve, false);
-        var at = target ? target.Rect : (RectTransform)transform;
-        StartCoroutine(Burst(at));
-        StartCoroutine(SolvedJuice(at));
-        if (reward) StartCoroutine(PopIn(reward));
         onSolved.Invoke();
         if (LevelProgress.Instance) LevelProgress.Instance.Report(this);
+        if (reward)
+        {
+            yield return new WaitForSecondsRealtime(finale ? 0.7f : 0.3f);
+            yield return PopIn(reward);
+        }
+    }
+
+    // This post only: no clicks or drops while it solves.
+    IEnumerator Lock()
+    {
+        var groups = new System.Collections.Generic.List<CanvasGroup>();
+        foreach (var name in new[] { "ItemLayer", "Overlay" })
+        {
+            var child = transform.Find(name);
+            if (!child) continue;
+            var g = child.GetComponent<CanvasGroup>();
+            if (!g) g = child.gameObject.AddComponent<CanvasGroup>();
+            g.blocksRaycasts = false;
+            groups.Add(g);
+        }
+        yield return new WaitForSecondsRealtime(lockTime);
+        foreach (var g in groups) if (g) g.blocksRaycasts = true;
     }
 
     static void Set(GameObject[] list, bool on)
@@ -76,43 +114,15 @@ public class FeedPuzzle : MonoBehaviour
         foreach (var g in list) if (g) g.SetActive(on);
     }
 
-    // Collage "doodle burst" around the solved spot.
-    IEnumerator Burst(RectTransform at)
-    {
-        if (!burstSprite) yield break;
-        var go = new GameObject("SolvedBurst", typeof(RectTransform));
-        var rt = (RectTransform)go.transform;
-        rt.SetParent(transform, false);
-        rt.position = at.position;
-        rt.sizeDelta = Vector2.one * Mathf.Max(220f, Mathf.Max(at.rect.width, at.rect.height) * 1.8f);
-        var img = go.AddComponent<Image>();
-        img.sprite = burstSprite; img.raycastTarget = false;
-        for (float e = 0; e < 0.7f; e += Time.unscaledDeltaTime)
-        {
-            float k = e / 0.7f;
-            rt.localScale = Vector3.one * Mathf.LerpUnclamped(0.5f, 1.1f, FeedLayout.EaseOutBack(Mathf.Min(1f, k * 2f)));
-            rt.localRotation = Quaternion.Euler(0, 0, k * 12f);
-            img.color = new Color(1, 1, 1, k < 0.6f ? 1f : 1f - (k - 0.6f) / 0.4f);
-            yield return null;
-        }
-        Destroy(go);
-    }
-
-    // Large tier, a beat after the medium "item in" so the two read as cause and effect.
-    static IEnumerator SolvedJuice(RectTransform at)
-    {
-        yield return new WaitForSecondsRealtime(0.12f);
-        Juice.Feedback(JuiceTier.Large, at, Color.white, new Color(1f, 0.85f, 0.25f), new Color(1f, 0.35f, 0.5f));
-    }
-
     static IEnumerator PopIn(RectTransform t)
     {
-        yield return new WaitForSecondsRealtime(0.25f);
         t.gameObject.SetActive(true);                     // activate first so the item's Awake sees scale 1
-        Juice.Feedback(JuiceTier.Small, t, Color.white, new Color(1f, 0.9f, 0.4f));
-        for (float e = 0; e < 0.45f; e += Time.unscaledDeltaTime)
+        t.localScale = Vector3.zero;
+        Juice.Reward(t);
+        // World time: a pop that also respects slow-mo.
+        for (float e = 0; e < 0.45f; e += Time.deltaTime)
         {
-            t.localScale = Vector3.one * Mathf.LerpUnclamped(0f, 1f, FeedLayout.EaseOutBack(e / 0.45f));
+            t.localScale = Vector3.one * Mathf.LerpUnclamped(0f, 1f, Tween.Evaluate(Ease.OutBack, e / 0.45f));
             yield return null;
         }
         t.localScale = Vector3.one;

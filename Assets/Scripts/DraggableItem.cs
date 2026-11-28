@@ -5,10 +5,17 @@ using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 /// <summary>
-/// UI item inside a phone screen (or in a comment). Drag it around and across to the other phone.
-///   - dropped on a DropTarget: the target accepts it (puzzle step) or rejects it (it bounces back)
-///   - dropped anywhere else on a phone: it stays on the post showing there
-///   - dropped outside every phone: it goes back where it came from
+/// Item on a post (or in a comment). Drag it around and across to the other phone.
+/// This object is the LOGIC: it jumps straight to the finger. Its ItemVisual child is the look
+/// and lags behind with tilt, stretch, shadow and lift (Balatro-style).
+///   press          anticipation squash (2 frames)
+///   pick up        lift + OutBack pop, moved to the DragLayer (never clipped between phones)
+///   drag           noodle speed lines + sweat/star icons when fast; a pulse + whoosh when crossing
+///                  into the other phone; RGB-split "rift" while between the phones
+///   near its spot  magnet: pulled 30% toward the spot, grows to 1.1, spot pulses faster, tick
+///   drop on spot   the spot accepts (Medium juice) or rejects it
+///   wrong / outside  "no" shake 0.1 s, then flies back in 0.22 s (OutBack) inside the DragLayer
+///   drop on a post stays there (land squash + debris)
 /// </summary>
 [RequireComponent(typeof(RectTransform))]
 public class DraggableItem : MonoBehaviour,
@@ -17,43 +24,52 @@ public class DraggableItem : MonoBehaviour,
     [Tooltip("ItemDef id: what DropTargets check.")]
     public string itemId;
     public bool draggable = true;
-    public float pressedScale = 1.1f;
+    public ItemVisual visual;
+    public float returnTime = 0.22f;
+    public float noShakeTime = 0.1f;
+    public float trailSpeed = 900f;
     public UnityEvent onClicked;
     /// <summary>Fires when the item lands in a different phone than it started in.</summary>
     public UnityEvent<PhoneScreen> onMovedToPhone;
     /// <summary>Fires once the item has left its starting parent for good (e.g. taken out of a comment).</summary>
     public event System.Action<DraggableItem> onLeftOrigin;
 
+    /// <summary>The image that shows the item (for flashes and after-images).</summary>
+    public Image Art => visual && visual.art ? visual.art : GetComponent<Image>();
+    /// <summary>Direction the item was moving when dropped (screen units).</summary>
+    public Vector2 DragDirection { get; private set; }
+
     RectTransform rect;
     Canvas canvas;
     Transform startParent;
     int startSibling;
     Vector2 startPos;
-    Vector3 grabOffset;
-    Vector3 baseScale;
+    Vector3 startWorld, grabOffset, lastPos;
+    Vector2 velocity;
     bool dragging;
-    Shadow shadow;
-    Coroutine squash;
-    float lastX, tilt;
+    float lastGhost, lastIcon;
+    Vector3 lastTrail;
+    PhoneScreen overPhone;
+    DropTarget magnet;
+    Coroutine flight;
 
     void Awake()
     {
         rect = (RectTransform)transform;
         canvas = GetComponentInParent<Canvas>().rootCanvas;
-        baseScale = rect.localScale;
+        if (!visual) visual = GetComponentInChildren<ItemVisual>(true);
     }
+
+    RectTransform Layer => DragLayer.Instance ? DragLayer.Instance.Rect : (RectTransform)canvas.transform;
 
     public void OnPointerDown(PointerEventData e)
     {
         if (!draggable) return;
         rect.SetAsLastSibling();
-        rect.localScale = baseScale * pressedScale;
+        if (visual) visual.Squash(new Vector2(0.9f, 0.9f), 0.08f);         // anticipation
     }
 
-    public void OnPointerUp(PointerEventData e)
-    {
-        if (!dragging) rect.localScale = baseScale;
-    }
+    public void OnPointerUp(PointerEventData e) { }
 
     public void OnPointerClick(PointerEventData e)
     {
@@ -64,74 +80,128 @@ public class DraggableItem : MonoBehaviour,
     public void OnBeginDrag(PointerEventData e)
     {
         if (!draggable) return;
+        if (flight != null) { StopCoroutine(flight); flight = null; }
         dragging = true;
         startParent = rect.parent;
         startSibling = rect.GetSiblingIndex();
         startPos = rect.anchoredPosition;
+        startWorld = rect.position;
+        overPhone = PhoneAt(e);
+        Juice.Pickup(rect);
 
-        // Lift out of the masked screen so it can travel over both phones.
-        rect.SetParent(canvas.transform, true);
+        // Out of the masked screen, onto the top layer, so it can travel over both phones.
+        rect.SetParent(Layer, true);
         rect.SetAsLastSibling();
         if (WorldPoint(e, out var p)) grabOffset = rect.position - p;
-
-        // Juice: squash-stretch pop and a drop shadow, as if picked up off the screen.
-        if (!shadow) shadow = gameObject.AddComponent<Shadow>();
-        shadow.effectColor = new Color(0, 0, 0, 0.35f);
-        shadow.effectDistance = new Vector2(8, -12);
-        shadow.enabled = true;
-        Squash(new Vector2(1.25f, 0.8f), pressedScale, 0.2f);
-        lastX = rect.position.x;
+        lastPos = rect.position;
+        velocity = Vector2.zero;
+        if (visual)
+        {
+            visual.Loose = true;
+            visual.SetLift(true);
+            visual.PickupSquash();
+        }
+        lastTrail = rect.position;
     }
 
     public void OnDrag(PointerEventData e)
     {
         if (!dragging) return;
-        if (WorldPoint(e, out var p)) rect.position = p + grabOffset;
-        // Tilt into the motion, like something held by its top.
-        float vx = (rect.position.x - lastX) / Mathf.Max(Time.unscaledDeltaTime, 0.001f) / canvas.scaleFactor;
-        lastX = rect.position.x;
-        tilt = Mathf.Lerp(tilt, Mathf.Clamp(-vx * 0.02f, -14f, 14f), 0.25f);
-        rect.localRotation = Quaternion.Euler(0, 0, tilt);
+        if (!WorldPoint(e, out var p)) return;
+        Vector3 target = p + grabOffset;
+
+        // Which phone is the finger over? Crossing into the other one gets a pulse + whoosh.
+        var phone = PhoneAt(e);
+        if (phone && phone != overPhone) Juice.BorderCross(phone);
+        overPhone = phone ? phone : overPhone;
+        if (visual) visual.SetRift(phone == null);              // in the gap between the phones
+
+        // Magnet: the spot that wants this item pulls it in when close.
+        var spot = phone ? SpotNear(phone, target) : null;
+        if (spot != magnet)
+        {
+            if (magnet) { magnet.SetMagnet(false); if (visual) visual.SetMagnet(false); }
+            magnet = spot;
+            if (magnet) { magnet.SetMagnet(true); if (visual) visual.SetMagnet(true); Juice.Magnet(magnet.Rect); }
+        }
+        if (magnet) target = Vector3.Lerp(target, magnet.Rect.position, 0.3f);
+        rect.position = target;
+
+        // Speed (screen units) for the drop direction and the trail.
+        float unit = Mathf.Max(0.0001f, rect.lossyScale.x);
+        float dt = Mathf.Max(Time.unscaledDeltaTime, 0.0001f);
+        velocity = Vector2.Lerp(velocity, (Vector2)(rect.position - lastPos) / unit / dt, 0.4f);
+        lastPos = rect.position;
+        Trail(velocity.magnitude > trailSpeed);
+    }
+
+    // Noodle speed lines behind a fast item, and now and then a sweat drop or star.
+    void Trail(bool fast)
+    {
+        if (!fast) { lastTrail = rect.position; return; }
+        if (Time.unscaledTime - lastGhost > 0.04f)
+        {
+            lastGhost = Time.unscaledTime;
+            float unit = Mathf.Max(0.0001f, Layer.lossyScale.x);
+            if ((rect.position - lastTrail).magnitude / unit > 30f)
+                LineFx.Dash(Layer, lastTrail, rect.position, 16f, 0.25f);
+            lastTrail = rect.position;
+        }
+        if (Time.unscaledTime - lastIcon > 0.4f)
+        {
+            lastIcon = Time.unscaledTime;
+            var off = (Vector3)(Random.insideUnitCircle.normalized * 70f) * rect.lossyScale.x;
+            LineFx.Icon(Layer, rect.position + off, Random.value < 0.6f ? LineFx.Kind.Sweat : LineFx.Kind.Star, 46f, 0.3f,
+                        Random.value < 0.6f ? new Color(0.75f, 0.92f, 1f) : new Color(1f, 0.9f, 0.35f));
+        }
     }
 
     public void OnEndDrag(PointerEventData e)
     {
         if (!dragging) return;
-        rect.localScale = baseScale;
         dragging = false;
-        if (shadow) shadow.enabled = false;
-        tilt = 0f;
-        rect.localRotation = Quaternion.identity;
+        if (visual) visual.SetRift(false);
+        DragDirection = velocity.sqrMagnitude > 100f ? velocity.normalized : Vector2.down;
+        if (visual) visual.SetLift(false);
+        var held = magnet;
+        if (magnet) { magnet.SetMagnet(false); if (visual) visual.SetMagnet(false); magnet = null; }
 
-        PhoneScreen target = null;
-        foreach (var s in FindObjectsByType<PhoneScreen>(FindObjectsSortMode.None))
-            if (RectTransformUtility.RectangleContainsScreenPoint(s.Rect, e.position, e.pressEventCamera))
-            { target = s; break; }
-
+        var target = PhoneAt(e);
         if (target == null) { ReturnToStart(); return; }
 
-        // A puzzle spot under the pointer decides first.
+        // A puzzle spot decides first: the magnet's spot, or any spot under the finger.
         var page = target.CurrentPage;
-        foreach (var t in page.GetComponentsInChildren<DropTarget>())
+        DropTarget hit = held;
+        if (!hit)
+            foreach (var t in page.GetComponentsInChildren<DropTarget>())
+            {
+                if (!t.isActiveAndEnabled || t.Done) continue;
+                if (RectTransformUtility.RectangleContainsScreenPoint(t.Rect, e.position, e.pressEventCamera)) { hit = t; break; }
+            }
+        if (hit)
         {
-            if (!t.isActiveAndEnabled || t.Done) continue;
-            if (!RectTransformUtility.RectangleContainsScreenPoint(t.Rect, e.position, e.pressEventCamera)) continue;
-            if (t.TryAccept(this)) LeftOrigin();
-            else { ReturnToStart(); FlashWrong(); }
+            if (hit.TryAccept(this)) LeftOrigin();
+            else ReturnToStart();
             return;
         }
 
         // Otherwise land on the post showing; it stays there when the phone scrolls.
-        // Items live in the post's item layer: above the picture, below the like/comment buttons.
         var post = page.GetComponent<FeedPost>();
         var layer = post != null && post.itemLayer != null ? post.itemLayer : page;
         rect.SetParent(layer, true);
         ClampInside(layer);
-        Squash(new Vector2(1.18f, 0.84f), 1f, 0.22f);                    // land
-        Juice.Feedback(JuiceTier.Small, rect, Color.white);
+        if (visual) { visual.Loose = true; visual.Squash(new Vector2(1.18f, 0.84f), 0.22f); StartCoroutine(SettleVisual()); }
+        Juice.Land(rect);
         if (startParent == null || startParent.GetComponentInParent<PhoneScreen>() != target)
             onMovedToPhone?.Invoke(target);
         LeftOrigin();
+    }
+
+    // Let the visual catch up after a drop, then pin it to the root again.
+    IEnumerator SettleVisual()
+    {
+        yield return new WaitForSecondsRealtime(0.25f);
+        if (visual && !dragging) visual.Loose = false;
     }
 
     void LeftOrigin()
@@ -144,80 +214,114 @@ public class DraggableItem : MonoBehaviour,
     /// <summary>Put into a puzzle spot: fills the spot, stops being draggable.</summary>
     public void SnapInto(RectTransform spot)
     {
-        if (squash != null) { StopCoroutine(squash); squash = null; }
         draggable = false;
         rect.SetParent(spot, false);
         rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0.5f, 0.5f);
         rect.anchoredPosition = Vector2.zero;
         rect.sizeDelta = spot.rect.size;
-        rect.localScale = baseScale;
-        StartCoroutine(Pop());
+        rect.localScale = Vector3.one;
+        if (visual) { visual.Loose = false; visual.SnapNow(); visual.Squash(new Vector2(0.6f, 0.6f), 0.35f); }
     }
 
-    /// <summary>Back to where the drag started, with a little shake ("not here").</summary>
+    /// <summary>Fly back to where the drag started (fast, inside the DragLayer), then re-parent.</summary>
     public void ReturnToStart()
     {
         if (startParent == null) return;     // origin is gone (e.g. comment list rebuilt): stay put
-        rect.SetParent(startParent, false);
-        rect.SetSiblingIndex(Mathf.Min(startSibling, startParent.childCount - 1));
-        rect.anchoredPosition = startPos;
-        StartCoroutine(Wiggle());
+        if (flight != null) StopCoroutine(flight);
+        flight = StartCoroutine(Fly());
     }
 
-    /// <summary>"Not here": flash the item red while it wiggles back.</summary>
-    public void FlashWrong() => StartCoroutine(TintRoutine(new Color(1f, 0.25f, 0.3f)));
-
-    IEnumerator TintRoutine(Color tint)
+    IEnumerator Fly()
     {
-        var img = GetComponent<Image>();
-        if (!img) yield break;
-        var original = img.color;
-        for (float e = 0; e < 0.35f; e += Time.unscaledDeltaTime)
+        rect.SetParent(Layer, true);
+        if (visual) visual.Loose = true;      // the visual trails behind with its own soft bounce
+        // "No" head-shake first, then the fly back.
+        Vector3 from = rect.position;
+        float amp = 14f * rect.lossyScale.x;
+        for (float e = 0; e < noShakeTime; e += Time.unscaledDeltaTime)
         {
-            img.color = Color.Lerp(tint, original, e / 0.35f);
+            rect.position = from + Vector3.right * amp * Mathf.Sin(e / noShakeTime * Mathf.PI * 4f) * (1f - e / noShakeTime);
             yield return null;
         }
-        img.color = original;
+        rect.position = from;
+        for (float e = 0; e < returnTime; e += Time.unscaledDeltaTime)
+        {
+            rect.position = Vector3.LerpUnclamped(from, startWorld, Tween.Evaluate(Ease.OutBack, e / returnTime));
+            yield return null;
+        }
+        if (startParent)
+        {
+            rect.SetParent(startParent, false);
+            rect.SetSiblingIndex(Mathf.Min(startSibling, startParent.childCount - 1));
+            rect.anchoredPosition = startPos;
+        }
+        yield return new WaitForSecondsRealtime(0.12f);
+        if (visual) visual.Loose = false;
+        flight = null;
     }
 
-    // Start at a squashed scale and spring back to rest with overshoot (area roughly kept).
-    void Squash(Vector2 from, float to, float time)
+    /// <summary>Dev only (FeelLab screenshots): fly to a point as if dragged fast, then come back.</summary>
+    public void DebugFly(Vector3 to, float time)
     {
-        if (squash != null) StopCoroutine(squash);
-        squash = StartCoroutine(SquashRoutine(from, to, time));
+        if (!draggable || dragging) return;
+        StartCoroutine(DebugFlyRoutine(to, time));
     }
 
-    IEnumerator SquashRoutine(Vector2 from, float to, float time)
+    IEnumerator DebugFlyRoutine(Vector3 to, float time)
     {
+        startParent = rect.parent;
+        startSibling = rect.GetSiblingIndex();
+        startPos = rect.anchoredPosition;
+        startWorld = rect.position;
+        rect.SetParent(Layer, true);
+        if (visual) { visual.Loose = true; visual.SetLift(true); visual.PickupSquash(); }
+        Juice.Pickup(rect);
+        Vector3 from = rect.position;
+        lastTrail = from;
         for (float e = 0; e < time; e += Time.unscaledDeltaTime)
         {
-            float k = FeedLayout.EaseOutBack(e / time);
-            rect.localScale = new Vector3(baseScale.x * Mathf.LerpUnclamped(from.x, to, k),
-                                          baseScale.y * Mathf.LerpUnclamped(from.y, to, k), 1f);
+            rect.position = Vector3.Lerp(from, to, Tween.Evaluate(Ease.InOutCubic, e / time));
+            if (visual) visual.SetRift(PhoneAtWorld(rect.position) == null);
+            Trail(true);
             yield return null;
         }
-        rect.localScale = baseScale * to;
-        squash = null;
+        if (visual) { visual.SetLift(false); visual.SetRift(false); }
+        Juice.Wrong(rect, Art);
+        ReturnToStart();
     }
 
-    IEnumerator Pop()
+    // ---- helpers ----
+
+    PhoneScreen PhoneAt(PointerEventData e)
     {
-        for (float e = 0; e < 0.35f; e += Time.unscaledDeltaTime)
-        {
-            rect.localScale = baseScale * Mathf.LerpUnclamped(0.6f, 1f, FeedLayout.EaseOutBack(e / 0.35f));
-            yield return null;
-        }
-        rect.localScale = baseScale;
+        foreach (var s in FindObjectsByType<PhoneScreen>(FindObjectsInactive.Exclude))
+            if (RectTransformUtility.RectangleContainsScreenPoint(s.Rect, e.position, e.pressEventCamera)) return s;
+        return null;
     }
 
-    IEnumerator Wiggle()
+    PhoneScreen PhoneAtWorld(Vector3 world)
     {
-        for (float e = 0; e < 0.3f; e += Time.unscaledDeltaTime)
+        var cam = canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
+        Vector2 sp = RectTransformUtility.WorldToScreenPoint(cam, world);
+        foreach (var s in FindObjectsByType<PhoneScreen>(FindObjectsInactive.Exclude))
+            if (RectTransformUtility.RectangleContainsScreenPoint(s.Rect, sp, cam)) return s;
+        return null;
+    }
+
+    DropTarget SpotNear(PhoneScreen phone, Vector3 world)
+    {
+        var page = phone.CurrentPage;
+        if (!page) return null;
+        DropTarget best = null; float bestD = float.MaxValue;
+        foreach (var t in page.GetComponentsInChildren<DropTarget>())
         {
-            rect.localRotation = Quaternion.Euler(0, 0, Mathf.Sin(e * 50f) * 10f * (1f - e / 0.3f));
-            yield return null;
+            if (!t.isActiveAndEnabled || !t.Wants(this)) continue;
+            float unit = Mathf.Max(0.0001f, t.Rect.lossyScale.x);
+            float reach = (Mathf.Max(t.Rect.rect.width, t.Rect.rect.height) * 0.5f + t.magnetRadius) * unit;
+            float d = Vector2.Distance(t.Rect.position, world);
+            if (d < reach && d < bestD) { best = t; bestD = d; }
         }
-        rect.localRotation = Quaternion.identity;
+        return best;
     }
 
     bool WorldPoint(PointerEventData e, out Vector3 p) =>
