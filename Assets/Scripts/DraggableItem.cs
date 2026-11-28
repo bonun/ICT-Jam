@@ -16,6 +16,9 @@ using UnityEngine.UI;
 ///   drop on spot   the spot accepts (Medium juice) or rejects it
 ///   wrong / outside  "no" shake 0.1 s, then flies back in 0.22 s (OutBack) inside the DragLayer
 ///   drop on a post stays there (land squash + debris)
+/// Worn items (carrySize set): an item can rest bigger and tilted on its post, e.g. glasses worn on
+/// a face in the picture. Picking it up eases it to carrySize and upright; flying back puts it
+/// back on exactly as it was.
 /// </summary>
 [RequireComponent(typeof(RectTransform))]
 public class DraggableItem : MonoBehaviour,
@@ -28,6 +31,9 @@ public class DraggableItem : MonoBehaviour,
     public float returnTime = 0.22f;
     public float noShakeTime = 0.1f;
     public float trailSpeed = 900f;
+    [Tooltip("Size while carried (zero = keep its size). Set it for an item that rests bigger or tilted on its post.")]
+    public Vector2 carrySize;
+    public float reshapeTime = 0.18f;
     public UnityEvent onClicked;
     /// <summary>Fires when the item lands in a different phone than it started in.</summary>
     public UnityEvent<PhoneScreen> onMovedToPhone;
@@ -43,7 +49,11 @@ public class DraggableItem : MonoBehaviour,
     Canvas canvas;
     Transform startParent;
     int startSibling;
-    Vector2 startPos;
+    Vector2 startPos, startSize;
+    Quaternion startRot;
+    Vector3 startScale = Vector3.one;
+    bool startHideShadow;
+    Coroutine reshape;
     Vector3 startWorld, grabOffset, lastPos;
     Vector2 velocity;
     bool dragging;
@@ -82,10 +92,7 @@ public class DraggableItem : MonoBehaviour,
         if (!draggable) return;
         if (flight != null) { StopCoroutine(flight); flight = null; }
         dragging = true;
-        startParent = rect.parent;
-        startSibling = rect.GetSiblingIndex();
-        startPos = rect.anchoredPosition;
-        startWorld = rect.position;
+        RememberStart();
         overPhone = PhoneAt(e);
         Juice.Pickup(rect);
 
@@ -100,8 +107,50 @@ public class DraggableItem : MonoBehaviour,
             visual.Loose = true;
             visual.SetLift(true);
             visual.PickupSquash();
+            visual.hideRestShadow = false;               // once taken off, it is an ordinary item
         }
         lastTrail = rect.position;
+
+        // Worn item (bigger / tilted on its post): ease to the carry size, upright, under the finger.
+        if (carrySize != Vector2.zero && (rect.sizeDelta != carrySize || rect.localRotation != Quaternion.identity))
+        {
+            if (reshape != null) StopCoroutine(reshape);
+            reshape = StartCoroutine(Reshape(carrySize, Quaternion.identity));
+        }
+    }
+
+    void RememberStart()
+    {
+        startParent = rect.parent;
+        startSibling = rect.GetSiblingIndex();
+        startPos = rect.anchoredPosition;
+        startWorld = rect.position;
+        startSize = rect.sizeDelta;
+        startRot = rect.localRotation;
+        startScale = rect.localScale;
+        startHideShadow = visual && visual.hideRestShadow;
+    }
+
+    // Size and rotation ease to the carry pose; the grab point shrinks with the item so it stays
+    // under the finger instead of hanging off to one side.
+    IEnumerator Reshape(Vector2 size, Quaternion rot)
+    {
+        Vector2 s0 = rect.sizeDelta;
+        Quaternion r0 = rect.localRotation;
+        float ratio = s0.x > 0.01f ? size.x / s0.x : 1f;
+        Vector3 g0 = grabOffset, g1 = grabOffset * ratio;
+        for (float e = 0; e < reshapeTime; e += Time.unscaledDeltaTime)
+        {
+            float k = Tween.Evaluate(Ease.OutBack, e / reshapeTime);
+            rect.sizeDelta = Vector2.LerpUnclamped(s0, size, k);
+            rect.localRotation = Quaternion.SlerpUnclamped(r0, rot, k);
+            if (dragging) grabOffset = Vector3.LerpUnclamped(g0, g1, k);
+            yield return null;
+        }
+        rect.sizeDelta = size;
+        rect.localRotation = rot;
+        if (dragging) grabOffset = g1;
+        reshape = null;
     }
 
     public void OnDrag(PointerEventData e)
@@ -238,6 +287,7 @@ public class DraggableItem : MonoBehaviour,
     {
         if (startParent == null) return;     // origin is gone (e.g. comment list rebuilt): stay put
         if (flight != null) StopCoroutine(flight);
+        if (reshape != null) { StopCoroutine(reshape); reshape = null; }
         flight = StartCoroutine(Fly());
     }
 
@@ -254,9 +304,15 @@ public class DraggableItem : MonoBehaviour,
             yield return null;
         }
         rect.position = from;
+        // A worn item grows and tilts back into its resting pose on the way.
+        Vector2 size0 = rect.sizeDelta;
+        Quaternion rot0 = rect.localRotation;
         for (float e = 0; e < returnTime; e += Time.unscaledDeltaTime)
         {
-            rect.position = Vector3.LerpUnclamped(from, startWorld, Tween.Evaluate(Ease.OutBack, e / returnTime));
+            float k = Tween.Evaluate(Ease.OutBack, e / returnTime);
+            rect.position = Vector3.LerpUnclamped(from, startWorld, k);
+            rect.sizeDelta = Vector2.LerpUnclamped(size0, startSize, k);
+            rect.localRotation = Quaternion.SlerpUnclamped(rot0, startRot, k);
             yield return null;
         }
         if (startParent)
@@ -264,6 +320,10 @@ public class DraggableItem : MonoBehaviour,
             rect.SetParent(startParent, false);
             rect.SetSiblingIndex(Mathf.Min(startSibling, startParent.childCount - 1));
             rect.anchoredPosition = startPos;
+            rect.sizeDelta = startSize;
+            rect.localRotation = startRot;
+            rect.localScale = startScale;
+            if (visual) visual.hideRestShadow = startHideShadow;
         }
         yield return new WaitForSecondsRealtime(0.12f);
         if (visual) visual.Loose = false;
@@ -279,10 +339,7 @@ public class DraggableItem : MonoBehaviour,
 
     IEnumerator DebugFlyRoutine(Vector3 to, float time)
     {
-        startParent = rect.parent;
-        startSibling = rect.GetSiblingIndex();
-        startPos = rect.anchoredPosition;
-        startWorld = rect.position;
+        RememberStart();
         rect.SetParent(Layer, true);
         if (visual) { visual.Loose = true; visual.SetLift(true); visual.PickupSquash(); }
         Juice.Pickup(rect);

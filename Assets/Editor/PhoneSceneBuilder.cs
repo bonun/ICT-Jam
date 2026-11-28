@@ -75,6 +75,7 @@ public static class PhoneSceneBuilder
         lineFx.sprites = LineFxSprites();
         lineFx.font = art.fontBold;
         canvas.gameObject.AddComponent<FeelLab>();
+        canvas.gameObject.AddComponent<FeedSound>();         // post sounds, on the phone touched last
         Camera.main.gameObject.AddComponent<Sfx>();      // on the AudioListener: its low-pass filters everything
 
         var overlays = new List<GameObject>();
@@ -161,6 +162,12 @@ public static class PhoneSceneBuilder
         public bool consume;                  // the item disappears into the picture (solved picture shows it)
         public bool noHint;                   // the picture itself shows the spot (Brain Rot silhouette)
         public string reward; public Vector2 rewardPos;
+        // Worn reward (e.g. glasses on a face): its size and tilt on the picture. It sits on the
+        // picture itself so it rides the slow "video" zoom, and is carried at its catalog size.
+        public Vector2 rewardSize; public float rewardRot;
+        // The item-shaped hint: where and how big the item shows in the solved picture
+        // (screen units, like pos). Zero = spot centre / the item's carried size.
+        public Vector2 hintPos, hintSize;
     }
 
     static CommentData C(string user, string time, string text, bool image = false, int likes = 0, string item = null) =>
@@ -169,12 +176,13 @@ public static class PhoneSceneBuilder
     // ---- The 5 feeds (game design: "ตัวอย่าง 5 ฟีด") ----
     //   News     : mug beside the anchor; Triple T GIF in comments; needs glasses on the anchor
     //   Brain Rot: needs Triple T on the silhouette              -> gives magnifier
-    //   Gem      : needs the magnifier in the man's hand         -> gives diamond
+    //   Gem      : needs the magnifier in the man's hand
     //   Meme     : heart GIF in comments; needs the glass mug
     //   Hero     : like button missing; needs the heart, then a like -> gives glasses
 
     const string ItemArtDir = "Assets/Art/Items/";
     const string FeedArtDir = "Assets/Art/Feeds/";
+    const string FeedAudioDir = "Assets/Audio/Feeds/";
     static ItemCatalog catalog;
 
     /// <summary>Loads an art PNG as a crisp Sprite (fixes its import settings once); null if missing.</summary>
@@ -204,12 +212,12 @@ public static class PhoneSceneBuilder
         };
         return new List<ItemDef>
         {
-            D("tripleT", "Triple T", new Color(0.80f, 0.55f, 0.25f), 100, 220),
+            // Sizes follow each PNG's aspect (Tools/ArtGen/ImportArt.ps1 trims the team's art).
+            D("tripleT", "Triple T", new Color(0.80f, 0.55f, 0.25f), 96, 240),
             D("magnifier", "แว่นขยาย\nMagnifier", new Color(0.22f, 0.22f, 0.26f), 124, 120),
-            D("diamond", "เพชร\nDiamond", new Color(0.25f, 0.80f, 0.95f), 128, 80),
             D("heart", "หัวใจ\nHeart", new Color(0.90f, 0.20f, 0.30f), 100, 90),
-            D("glasses", "แว่นตา\nGlasses", new Color(0.40f, 0.32f, 0.80f), 160, 94),
-            D("mug", "ถ้วยแก้ว\nGlass mug", new Color(0.55f, 0.72f, 0.80f), 104, 112),
+            D("glasses", "แว่นตา\nGlasses", new Color(0.40f, 0.32f, 0.80f), 170, 66),
+            D("mug", "ถ้วยแก้ว\nGlass mug", new Color(0.55f, 0.72f, 0.80f), 140, 110),
         };
     }
 
@@ -220,8 +228,10 @@ public static class PhoneSceneBuilder
             id = "brainrot", user = "brainrot.daily", likes = 98_000, comments = 2, shares = 3_100,
             caption = "Missing Triple T ??? การหายตัวไปอย่างปริศนาของมีมดังในเน็ต บางทีเค้าแค่อาจจะซ่อนตัวอยู่ที่ไหนสักแห่ง #TripleT #fyp",
             pictureLabel = "BRAIN ROT\nMISSING poster", solvedLabel = "FOUND!\nTriple T is back",
-            puzzle = new Puzzle { accepts = "tripleT", pos = new Vector2(16, -30), size = new Vector2(175, 600),
-                                  silhouette = true, noHint = true, consume = true, reward = "magnifier", rewardPos = new Vector2(120, -200) },
+            // Spot = Triple T's exact place in brainrot_solved.png (image box 59,146 334x866); the
+            // black silhouette made from his cut-out shows where he goes on the empty stage.
+            puzzle = new Puzzle { accepts = "tripleT", pos = new Vector2(-28, -63), size = new Vector2(334, 866),
+                                  silhouette = true, consume = true, reward = "magnifier", rewardPos = new Vector2(188, 86) },
             thread = new[] { C("detective.k", "3h", "เคยเห็นตัวนี้ในคอมเม้นข่าวนะ..."), C("Skibidi.Dop", "2h", "So cool!", false, 4) },
         },
         new Level("Meme", new Color(0.86f, 0.86f, 0.88f))
@@ -229,7 +239,10 @@ public static class PhoneSceneBuilder
             id = "meme", user = "harold.coffee", likes = 1_200_000, comments = 2, shares = 45_000,
             caption = "การดื่มกาแฟให้ดื่มด่ำแบบฟินใจ ต้องดื่มกับถ้วยที่สวยโดนใจเท่านั้น ฉันเลยตามหาแก้วสุดพิเศษสำหรับการดื่มนี้ #TripleT #fyp",
             pictureLabel = "MEME PERSON\ncoffee, no cup", solvedLabel = "Perfect mug.\nPerfect coffee.",
-            puzzle = new Puzzle { accepts = "mug", pos = new Vector2(109, -24), size = new Vector2(104, 112), hint = "hand", consume = true },
+            // His fist (meme.png) and the mug in his hand (meme_solved.png) share this spot.
+            // Hint = the mug as it shows in meme_solved.png (image box 157,592 206x170).
+            puzzle = new Puzzle { accepts = "mug", pos = new Vector2(-64, -184), size = new Vector2(250, 220), hint = "hand", consume = true,
+                                  hintPos = new Vector2(6, -161), hintSize = new Vector2(206, 170) },
             thread = new[] { C("Skibidi.Dop", "2d", "ส่งใจให้ลุง <3", false, 12, "heart"), C("coffee.lover", "1d", "แก้วสวยๆ หาได้ที่ไหน?") },
         },
     };
@@ -241,8 +254,11 @@ public static class PhoneSceneBuilder
             id = "news", user = "breaking.news.th", likes = 23_000, comments = 2, shares = 8_800,
             caption = "ฉันเห็นข่าวนี้ก็กลัวการเข้าห้องน้ำบ้านไปแล้ว แต่ว่าทำไมหน้าตานักข่าวเหมือนคนในรูปเลย หรือคิดไปเอง?? #TripleT #fyp",
             pictureLabel = "BREAKING NEWS\nBATHROOM INTRUDER?", solvedLabel = "BREAKING NEWS\nthe anchor IS the sketch",
-            startItems = new[] { ("mug", new Vector2(150, -170)) },
-            puzzle = new Puzzle { accepts = "glasses", pos = new Vector2(-190, 92), size = new Vector2(110, 50), hint = "face" },
+            startItems = new[] { ("mug", new Vector2(110, -110)) },
+            // The anchor's eyes; news_solved.png shows him wearing the glasses, so they are consumed.
+            // Hint = the glasses as wide as in news_solved.png (image box 40,493 74x12).
+            puzzle = new Puzzle { accepts = "glasses", pos = new Vector2(-177, 16), size = new Vector2(130, 70), hint = "face", consume = true,
+                                  hintPos = new Vector2(-177.5f, 17), hintSize = new Vector2(74, 28) },
             decals = new[]
             {
                 new Decal { text = "MATCH!", pos = new Vector2(-60, 200), width = 220, size = 44, color = new Color(1f, 0.85f, 0.2f), outline = true, rot = -8, solvedOnly = true },
@@ -254,8 +270,10 @@ public static class PhoneSceneBuilder
             id = "gem", user = "archaeo.lab", likes = 56_000, comments = 2, shares = 900,
             caption = "นักโบราณคดีประกาศตามหาเครื่องมือที่สูญหาย นั่นสำคัญมากในการใช้ตรวจสอบวัตถุโบราณ #TripleT #fyp",
             pictureLabel = "GEM FOUND PEAK\nlost his tool", solvedLabel = "GEM ALERT!",
-            puzzle = new Puzzle { accepts = "magnifier", pos = new Vector2(-50, 160), size = new Vector2(200, 170), hint = "hand", consume = true,
-                                  reward = "diamond", rewardPos = new Vector2(-150, -170) },
+            // His open palm in gem.png (the hand is close to the camera, palm ~220 wide); the hint
+            // magnifier is sized to that hand. No reward: Gem is the end of its chain.
+            puzzle = new Puzzle { accepts = "magnifier", pos = new Vector2(-89, -94), size = new Vector2(240, 240), hint = "hand", consume = true,
+                                  hintSize = new Vector2(230, 230) },
             thread = new[] { C("museum.th", "5h", "แว่นขยายหายไปไหน?"), C("Skibidi.Dop", "1h", "GEM ALERT soon?") },
         },
         new Level("Hero", new Color(0.74f, 0.71f, 0.90f))
@@ -263,7 +281,10 @@ public static class PhoneSceneBuilder
             id = "hero", user = "astra.hero", likes = 9_999, comments = 2, shares = 77_000,
             caption = "ขวัญใจของชาวเมืองดาว Astra กำลังอ่อนแอจากปีศาจหนูยักษ์ ช่วยกันกดส่งแรงใจแก่ฮีโร่ของเรา #SaveTheWorld #ข่าวเด็ด #ชัวร์ก่อนแชร์",
             pictureLabel = "THE STRONGEST ONE\nvs\nBIG BAD RAT", solvedLabel = "Nah, I'd win.",
-            puzzle = new Puzzle { accepts = "heart", likeSlot = true, reward = "glasses", rewardPos = new Vector2(-120, -260) },
+            // The glasses pop in worn on his face, placed from the team's mockup (lens centres at
+            // image 82.8,512.1 and 262.1,460.5). Take them off his face and bring them to the News anchor.
+            puzzle = new Puzzle { accepts = "heart", likeSlot = true, reward = "glasses",
+                                  rewardPos = new Vector2(-80.8f, 29.7f), rewardSize = new Vector2(367.7f, 140.3f), rewardRot = 16.5f },
             thread = new[] { C("astra.fan", "3h", "ปุ่มหัวใจหายไปไหน??"), C("Skibidi.Dop", "1h", "Nah, I'd win.") },
         },
     };
@@ -500,6 +521,13 @@ public static class PhoneSceneBuilder
     static void FeedPage(RectTransform page, Level lv, Art art, CommentSheet sheet)
     {
         var post = page.gameObject.AddComponent<FeedPost>();
+        // Sounds: Assets/Audio/Feeds/<id>_before.ogg / <id>_after.ogg (Tools/ArtGen/ImportSound.ps1).
+        if (lv.id != null)
+        {
+            var sound = page.gameObject.AddComponent<PostSound>();
+            sound.before = AssetDatabase.LoadAssetAtPath<AudioClip>(FeedAudioDir + lv.id + "_before.ogg");
+            sound.after = AssetDatabase.LoadAssetAtPath<AudioClip>(FeedAudioDir + lv.id + "_after.ogg");
+        }
         post.username = lv.user;
         post.caption = lv.caption;
         post.commentCount = lv.comments;
@@ -649,6 +677,7 @@ public static class PhoneSceneBuilder
         var time = Place(NewUI("Time", chrome, Vector2.zero, Vector2.zero),
             new Vector2(0, 1), new Vector2(0, 1), new Vector2(0, 0.5f), new Vector2(32, -24), new Vector2(80, 20));
         MakeText(time, "9:41", 15, Color.white, art.font, TextAnchor.MiddleLeft).fontStyle = FontStyle.Bold;
+        time.gameObject.AddComponent<StatusClock>();
         var net = Place(NewUI("Network", chrome, Vector2.zero, Vector2.zero),
             new Vector2(1, 1), new Vector2(1, 1), new Vector2(1, 0.5f), new Vector2(-64, -24), new Vector2(40, 20));
         MakeText(net, "5G", 13, Color.white, art.font, TextAnchor.MiddleRight).fontStyle = FontStyle.Bold;
@@ -697,9 +726,17 @@ public static class PhoneSceneBuilder
 
         if (!string.IsNullOrEmpty(p.reward))
         {
-            var reward = ItemCatalog.Create(catalog.Get(p.reward), items, art.font, art.circle);
+            bool worn = p.rewardSize != Vector2.zero;
+            var reward = ItemCatalog.Create(catalog.Get(p.reward), worn ? picture.rectTransform : items, art.font, art.circle);
             var rrt = (RectTransform)reward.transform;
             rrt.anchoredPosition = p.rewardPos;
+            if (worn)
+            {
+                reward.carrySize = rrt.sizeDelta;                 // the catalog size, once picked up
+                rrt.sizeDelta = p.rewardSize;
+                rrt.localRotation = Quaternion.Euler(0, 0, p.rewardRot);
+                if (reward.visual) reward.visual.hideRestShadow = true;
+            }
             puzzle.reward = rrt;
             reward.gameObject.SetActive(false);
         }
@@ -718,13 +755,33 @@ public static class PhoneSceneBuilder
             img.pixelsPerUnitMultiplier = 31f / 60f;
             var shape = ArtSprite(FeedArtDir + "brainrot_silhouette.png");
             if (shape) { img.sprite = shape; img.type = Image.Type.Simple; img.preserveAspect = true; img.color = Color.white; }
+            // Across the middle of the shape (its bottom sits behind the caption on a tall spot).
             var stamp = Place(NewUI("Missing", hint, Vector2.zero, Vector2.zero),
-                new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0.5f), new Vector2(0, 40), new Vector2(220, 56));
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, -40), new Vector2(220, 56));
             stamp.localRotation = Quaternion.Euler(0, 0, 18);
             var t = MakeText(stamp, "MISSING", 34, new Color(0.9f, 0.1f, 0.15f, 0.9f), art.font, TextAnchor.MiddleCenter);
             t.fontStyle = FontStyle.Bold;
             var o = t.gameObject.AddComponent<Outline>();
             o.effectColor = new Color(0.9f, 0.1f, 0.15f, 0.9f); o.effectDistance = new Vector2(2, -2);
+        }
+        else if (ArtSprite(ItemArtDir + "Shapes/" + p.accepts + ".png") is Sprite shape)
+        {
+            // The shape of the item that belongs here (white silhouette, made by
+            // Tools/ArtGen/MakeHintShapes.ps1), at the size the player carries it.
+            // A soft dark copy behind keeps it visible on white pictures too.
+            img.enabled = false;
+            var def = catalog.Get(p.accepts);
+            Vector2 size = p.hintSize != Vector2.zero ? p.hintSize : def != null ? def.size : p.size;
+            Vector2 at = p.hintPos != Vector2.zero ? p.hintPos - p.pos : Vector2.zero;   // spot-local
+            var back = NewUI("Edge", hint, at + new Vector2(2, -2), size * 1.06f);
+            var bi = back.gameObject.AddComponent<Image>();
+            bi.sprite = shape; bi.preserveAspect = true; bi.raycastTarget = false;
+            bi.color = new Color(0, 0, 0, 0.35f);
+            var fill = NewUI("Shape", hint, at, size);
+            var fi = fill.gameObject.AddComponent<Image>();
+            fi.sprite = shape; fi.preserveAspect = true; fi.raycastTarget = false;
+            fi.color = new Color(1, 1, 1, 0.6f);
+            hint.gameObject.AddComponent<HintPulse>();
         }
         else
         {

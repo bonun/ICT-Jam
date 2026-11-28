@@ -28,6 +28,8 @@ public class ItemVisual : MonoBehaviour
     [Tooltip("Hard drop shadow: black at this alpha, offset (+x, -y) when held.")]
     public float shadowAlpha = 0.45f;
     public Vector2 shadowOffset = new Vector2(18f, -18f);
+    [Tooltip("No shadow while resting (e.g. glasses worn on a face in the picture). The held shadow still shows.")]
+    public bool hideRestShadow;
 
     /// <summary>True while dragged or flying back: lag + tilt are on.</summary>
     public bool Loose { get; set; }
@@ -176,7 +178,7 @@ public class ItemVisual : MonoBehaviour
         if (shadow)
         {
             shadow.anchoredPosition = new Vector2(tilt * 0.4f, 0f) + Vector2.Lerp(new Vector2(5f, -5f), shadowOffset, lift);
-            if (shadowImg) shadowImg.color = new Color(0, 0, 0, Mathf.Lerp(0.2f, shadowAlpha, lift));
+            if (shadowImg) shadowImg.color = new Color(0, 0, 0, Mathf.Lerp(hideRestShadow ? 0f : 0.2f, shadowAlpha, lift));
         }
     }
 }

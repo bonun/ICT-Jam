@@ -29,6 +29,10 @@ public class PhoneShake : MonoBehaviour
     /// <summary>The phone the player touched last (null before the first touch).</summary>
     public static PhoneShake Active { get; private set; }
 
+    /// <summary>Make this the active phone without a touch (e.g. its feed was just fixed by an
+    /// item from the other phone): it leans in and its post's sound plays.</summary>
+    public void MakeActive() => Active = this;
+
     RectTransform rt;
     Vector2 rest;
     float trauma, t;
