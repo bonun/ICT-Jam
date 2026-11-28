@@ -9,6 +9,8 @@
   Output: Assets/Audio/Feeds/<feed id>_before.ogg / <feed id>_after.ogg
   Each sound loops while its post is showing on the phone the player touched last.
   When two files want the same slot, pass the one to use with -Prefer (a part of its name).
+  Loudness: $gainDb below lowers (or raises) single sounds, e.g. hero_before = -3 dB.
+  -Only hero_before,news_after re-imports just those slots and leaves the others untouched.
   Needs ffmpeg (winget install Gyan.FFmpeg). Afterwards: Tools > Build Level Game Scene.
 
 .EXAMPLE
@@ -17,6 +19,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Source,
     [string[]]$Prefer = @(),
+    [string[]]$Only = @(),
     [string]$Project
 )
 
@@ -32,6 +35,13 @@ if (-not $ffmpeg) { throw "ffmpeg not found. Install it with: winget install Gya
 
 # Feed id per phone, in post order (PhoneSceneBuilder LeftFeeds / RightFeeds).
 $order = @{ Left = @('brainrot', 'meme'); Right = @('news', 'gem', 'hero') }
+# "-Only a,b" through -File arrives as one string: split it.
+$Only = @($Only | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+
+# Per-sound gain in dB (too loud in the mix -> negative). Slots not listed stay as recorded.
+# news_after: the alarm is +2.4 LUFS as recorded; -17.8 dB matched the median of the other feed
+# sounds (-15.4 LUFS); -14.8 dB keeps it 3 dB above that for impact (about -12.4 LUFS).
+$gainDb = @{ 'hero_before' = -3; 'hero_after' = -3; 'news_after' = -14.8 }
 $out = Join-Path $Project "Assets\Audio\Feeds"
 New-Item -ItemType Directory -Force $out | Out-Null
 
@@ -52,11 +62,17 @@ foreach ($f in Get-ChildItem -LiteralPath $Source -Recurse -File | Where-Object 
     else { $slots[$key] = $f }
 }
 
+$count = 0
 foreach ($key in $slots.Keys | Sort-Object) {
+    if ($Only.Count -gt 0 -and $Only -notcontains $key) { continue }
     $src = $slots[$key].FullName
     $dst = Join-Path $out "$key.ogg"
-    & $ffmpeg -hide_banner -loglevel error -y -i $src -vn -ac 2 -ar 44100 -c:a libvorbis -q:a 5 $dst
+    $filter = @()
+    $gainNote = ''
+    if ($gainDb.ContainsKey($key)) { $filter = @('-af', "volume=$($gainDb[$key])dB"); $gainNote = " ($($gainDb[$key]) dB)" }
+    & $ffmpeg -hide_banner -loglevel error -y -i $src -vn @filter -ac 2 -ar 44100 -c:a libvorbis -q:a 5 $dst
     if ($LASTEXITCODE -ne 0) { throw "ffmpeg failed on $src" }
-    Write-Host ("  sound {0,-60} -> Audio/Feeds/{1}.ogg" -f $slots[$key].Name, $key)
+    Write-Host ("  sound {0,-60} -> Audio/Feeds/{1}.ogg{2}" -f $slots[$key].Name, $key, $gainNote)
+    $count++
 }
-Write-Host "Imported $($slots.Count) sound(s). In Unity: Tools > Build Level Game Scene."
+Write-Host "Imported $count sound(s). In Unity: Tools > Build Level Game Scene."

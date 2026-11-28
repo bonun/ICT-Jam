@@ -9,6 +9,7 @@ using UnityEngine.UI;
 ///   FadeToScene(name)      fade to black, load, fade in (retry, next level, menu -> game)
 ///   CutsceneToScene(name)  the exit cutscene, then the same (leaving gameplay for the main menu)
 ///   Quit(cutscene)         optional exit cutscene, fade to black, quit the game
+/// Going back to the main menu and quitting stop all sound first (no phone sounds in the cutscene).
 /// Exit cutscene: Resources/ExitCutscene/frame_0..N.png (the team's Cutscene_2.gif, 8 fps).
 /// Its first frame is the two phones with their screens off, so it crossfades in from gameplay.
 /// WebGL can't close the browser tab, so there Quit goes back to the main menu instead.
@@ -70,13 +71,23 @@ public class SceneFader : MonoBehaviour
         return g;
     }
 
+    // Leaving gameplay (main menu / exit): stop every sound right away (post sounds, effects) and
+    // keep it quiet through the cutscene. Sound comes back once the next scene has loaded.
+    static void Silence()
+    {
+        foreach (var src in FindObjectsByType<AudioSource>(FindObjectsInactive.Include)) src.Stop();
+        AudioListener.pause = true;                        // nothing new can start meanwhile
+    }
+
     IEnumerator ToScene(string scene, bool cutscene, float fadeOut, float fadeIn)
     {
+        if (cutscene) Silence();
         if (cutscene) yield return PlayCutscene();
         yield return Fade(cover, 0f, 1f, fadeOut);
         movie.color = new Color(1, 1, 1, 0);
         var load = SceneManager.LoadSceneAsync(scene);
         while (load != null && !load.isDone) yield return null;
+        AudioListener.pause = false;
         yield return null;                                 // let the new scene draw its first frame
         yield return Fade(cover, 1f, 0f, fadeIn);
         running = null;
@@ -89,9 +100,11 @@ public class SceneFader : MonoBehaviour
         // A web page can't close itself: leave to the main menu instead.
         yield return ToScene(MenuScene, cutscene, 0.5f, 0.7f);
 #else
+        Silence();
         if (cutscene) yield return PlayCutscene();
         yield return Fade(cover, 0f, 1f, 0.5f);
 #if UNITY_EDITOR
+        AudioListener.pause = false;                       // don't leave the Editor paused
         UnityEditor.EditorApplication.isPlaying = false;
 #else
         Application.Quit();

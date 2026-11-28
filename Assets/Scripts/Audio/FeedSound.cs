@@ -1,12 +1,14 @@
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 /// <summary>
-/// Reel audio: plays the sound of the post showing on the phone the player touched last
-/// (PhoneShake.Active), one phone at a time, looping. Nothing plays before the first touch.
+/// Reel audio: plays the sound of the post showing on the phone the mouse is pointing at right
+/// now, one phone at a time, looping. Moving the mouse to the other phone switches to its sound.
+/// Off both phones (the gap, the edges) the last phone pointed at keeps playing, so crossing the
+/// gap doesn't cut the sound. Nothing plays until the mouse has been over a phone. On touch
+/// screens the "pointer" is the last touch.
 ///   - unsolved post: its "before" sound; solved: its "after" sound (PostSound)
 ///   - switching post, phone or before/after: a quick fade out, then the new sound fades in
-/// Fixing a feed makes its phone the active one, so its "after" sound plays even when the item
-/// was dragged in from the other phone (the player last touched that one).
 /// Overall loudness is the Settings volume (AudioListener.volume).
 /// </summary>
 public class FeedSound : MonoBehaviour
@@ -16,6 +18,9 @@ public class FeedSound : MonoBehaviour
 
     AudioSource src;
     float fade;
+    PhoneScreen[] phones;
+    PhoneScreen pointed;                       // the phone under the mouse (or the last one)
+    Camera uiCamera;
 
     void Awake()
     {
@@ -28,19 +33,15 @@ public class FeedSound : MonoBehaviour
 
     void Start()
     {
-        foreach (var puzzle in FindObjectsByType<FeedPuzzle>(FindObjectsInactive.Include))
-        {
-            var p = puzzle;
-            p.onSolved.AddListener(() =>
-            {
-                var phone = p.GetComponentInParent<PhoneShake>(true);
-                if (phone) phone.MakeActive();
-            });
-        }
+        phones = FindObjectsByType<PhoneScreen>(FindObjectsInactive.Include);
+        var canvas = phones.Length > 0 ? phones[0].GetComponentInParent<Canvas>() : null;
+        if (canvas) canvas = canvas.rootCanvas;
+        uiCamera = canvas && canvas.renderMode != RenderMode.ScreenSpaceOverlay ? canvas.worldCamera : null;
     }
 
     void Update()
     {
+        UpdatePointedPhone();
         var want = Current();
         float step = Time.unscaledDeltaTime / Mathf.Max(0.01f, fadeTime);
 
@@ -60,13 +61,25 @@ public class FeedSound : MonoBehaviour
         src.volume = volume * fade;
     }
 
-    static AudioClip Current()
+    // Which phone is the mouse over? The whole phone counts (frame included), not just the screen.
+    void UpdatePointedPhone()
     {
-        var active = PhoneShake.Active;
-        if (!active) return null;
-        var phone = active.GetComponentInChildren<PhoneScreen>();
-        if (!phone || phone.PageCount == 0) return null;
-        var page = phone.CurrentPage;
+        var pointer = Pointer.current;
+        if (pointer == null || phones == null) return;
+        Vector2 pos = pointer.position.ReadValue();
+        foreach (var phone in phones)
+        {
+            if (!phone || !phone.isActiveAndEnabled) continue;
+            var body = phone.GetComponentInParent<PhoneShake>();
+            var rect = body ? (RectTransform)body.transform : phone.Rect;
+            if (RectTransformUtility.RectangleContainsScreenPoint(rect, pos, uiCamera)) { pointed = phone; return; }
+        }
+    }
+
+    AudioClip Current()
+    {
+        if (!pointed || pointed.PageCount == 0) return null;
+        var page = pointed.CurrentPage;
         var sound = page ? page.GetComponent<PostSound>() : null;
         if (!sound) return null;
         var puzzle = page.GetComponent<FeedPuzzle>();
