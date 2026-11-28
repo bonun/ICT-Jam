@@ -1,25 +1,274 @@
+using System.Collections.Generic;
+using System.Linq;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.UI;
 using UnityEngine.UI;
+using L = FeedLayout;
 
 /// <summary>
-/// Menu: Tools > Build Phone Scene. Builds two reel-style phones into GameScene.
-/// Each phone has several pages (levels); each page has a picture and items.
+/// Menu: Tools > Build Phone Scene builds the plain two-phone prototype into GameScene.
+/// Menu: Tools > Build Level Game Scene builds LevelGameScene: the same phones dressed as a
+/// social feed (avatar, username, caption, like / comment / share column, comment sheet),
+/// hands with an animated thumb, and a G-key debug grid. Rebuilding overwrites the scene.
 /// </summary>
 public static class PhoneSceneBuilder
 {
     const string ScenePath = "Assets/Scenes/GameScene.unity";
-    static readonly Vector2 ScreenSize = new Vector2(440, 820);
+    const string LevelScenePath = "Assets/Scenes/LevelGameScene.unity";
+    static readonly Vector2 ScreenSize = L.ScreenSize;
+
+    // ------------------------------------------------------------------ menus
 
     [MenuItem("Tools/Build Phone Scene")]
     public static void Build()
     {
         if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
-        var scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
+        var scene = NewScene(out var canvas, new Vector2(1920, 1080));
+        MakePhone(canvas, "PhoneLeft", -380, LeftLevels(), null);
+        MakePhone(canvas, "PhoneRight", 380, RightLevels(), null);
+        EditorSceneManager.SaveScene(scene, ScenePath);
+        Debug.Log("Phone scene built at " + ScenePath);
+    }
 
+    [MenuItem("Tools/Build Level Game Scene")]
+    public static void BuildLevelGameScene()
+    {
+        if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
+        AssetDatabase.Refresh();                      // pick up PNGs written by Tools/ArtGen
+        HandArt.Reset();                              // re-read layout.json in case the art was regenerated
+        var art = new Art();
+        // Canvas size and phone positions come from the art layout (1920 x 1080, phones at +-390).
+        var scene = NewScene(out var canvas, HandArt.L.canvas.Rect.size);
+        float px = HandArt.L.phoneX;
+        Camera.main.backgroundColor = L.Background;   // flat collage blue behind the halftone cut-outs
+
+        // Items first: posts, comments and rewards all create their items from the catalog.
+        catalog = canvas.gameObject.AddComponent<ItemCatalog>();
+        catalog.font = art.font;
+        catalog.tileSprite = art.circle;
+        catalog.items = Items();
+        var juice = canvas.gameObject.AddComponent<Juice>();
+        juice.particleSprite = art.circle;
+
+        var overlays = new List<GameObject>();
+        foreach (var (name, x, side, levels) in new[]
+                 {
+                     ("PhoneLeft", -px, -1, LeftFeeds()),     // design: left = Brain Rot, Meme
+                     ("PhoneRight", px, +1, RightFeeds()),    //         right = News, Gem, Hero
+                 })
+        {
+            // Draw order: hand behind the phone, then the phone, then the thumb in front.
+            var grip = MakeHandBack(canvas, name + "HandBack", x, side, null);
+            var phone = MakePhone(canvas, name, x, levels, art);
+            var thumb = MakeThumb(canvas, name + "Thumb", x, side, phone);
+            grip.phone = phone;
+            grip.thumb = thumb;
+            grip.rigs = new[] { (RectTransform)grip.transform, (RectTransform)thumb.transform.parent };
+            overlays.Add(MakeGridOverlay(phone.Rect, art));
+        }
+
+        var grid = canvas.gameObject.AddComponent<GridOverlay>();
+        grid.overlays = overlays.ToArray();
+
+        MakeLevelProgress(canvas, art);
+
+        // Real bold weight instead of Unity's fake bold: every bold label uses Prompt-Bold.
+        foreach (var t in canvas.GetComponentsInChildren<Text>(true))
+            if (t.fontStyle == FontStyle.Bold && t.font == art.font && art.fontBold != art.font)
+            {
+                t.font = art.fontBold;
+                t.fontStyle = FontStyle.Normal;
+            }
+
+        EditorSceneManager.SaveScene(scene, LevelScenePath);
+        AddToBuildSettings(LevelScenePath);
+        Debug.Log("Level game scene built at " + LevelScenePath + "  (press G in Play mode for the grid)");
+    }
+
+    // ------------------------------------------------------------------ level data
+
+    class Level
+    {
+        public string name; public Color picture; public (string, Color)[] items;
+        public string user = "user_name", caption = "Lorem Ipsum";
+        public long likes = 500_000; public int comments = 12; public long shares = 4563;
+        public CommentData[] thread = new CommentData[0];
+
+        // Feed puzzle (LevelGameScene). Art: Assets/Art/Feeds/<id>.png and <id>_solved.png.
+        public string id;
+        public string pictureLabel, solvedLabel;          // placeholder text until the art is in
+        public (string id, Vector2 pos)[] startItems = new (string, Vector2)[0];
+        public Puzzle puzzle;
+        public Decal[] decals = new Decal[0];             // text on the picture (Unity Text, stays sharp)
+
+        public Level(string n, Color p, params (string, Color)[] i) { name = n; picture = p; items = i; }
+    }
+
+    class Puzzle
+    {
+        public string accepts;                // item id
+        public Vector2 pos, size;             // the spot on the picture (screen units, centre origin)
+        public string hint;                   // placeholder label of the spot
+        public bool silhouette;               // draw the spot as a black silhouette (Brain Rot)
+        public bool likeSlot;                 // Hero: the spot is the missing like button
+        public bool consume;                  // the item disappears into the picture (solved picture shows it)
+        public bool noHint;                   // the picture itself shows the spot (Brain Rot silhouette)
+        public string reward; public Vector2 rewardPos;
+    }
+
+    static CommentData C(string user, string time, string text, bool image = false, int likes = 0, string item = null) =>
+        new CommentData { user = user, timeAgo = time, text = text, hasImage = image, likes = likes, itemId = item };
+
+    // ---- The 5 feeds (game design: "ตัวอย่าง 5 ฟีด") ----
+    //   News     : mug beside the anchor; Triple T GIF in comments; needs glasses on the anchor
+    //   Brain Rot: needs Triple T on the silhouette              -> gives magnifier
+    //   Gem      : needs the magnifier in the man's hand         -> gives diamond
+    //   Meme     : heart GIF in comments; needs the glass mug
+    //   Hero     : like button missing; needs the heart, then a like -> gives glasses
+
+    const string ItemArtDir = "Assets/Art/Items/";
+    const string FeedArtDir = "Assets/Art/Feeds/";
+    static ItemCatalog catalog;
+
+    /// <summary>Loads an art PNG as a crisp Sprite (fixes its import settings once); null if missing.</summary>
+    static Sprite ArtSprite(string path)
+    {
+        var ti = AssetImporter.GetAtPath(path) as TextureImporter;
+        if (ti == null) return null;
+        if (ti.textureType != TextureImporterType.Sprite || ti.mipmapEnabled ||
+            ti.textureCompression != TextureImporterCompression.Uncompressed)
+        {
+            ti.textureType = TextureImporterType.Sprite;
+            ti.spriteImportMode = SpriteImportMode.Single;
+            ti.alphaIsTransparency = true;
+            ti.mipmapEnabled = false;
+            ti.textureCompression = TextureImporterCompression.Uncompressed;
+            ti.SaveAndReimport();
+        }
+        return AssetDatabase.LoadAssetAtPath<Sprite>(path);
+    }
+
+    static List<ItemDef> Items()
+    {
+        ItemDef D(string id, string label, Color c, float w = 112, float h = 112) => new ItemDef
+        {
+            id = id, label = label, color = c, size = new Vector2(w, h),
+            sprite = ArtSprite(ItemArtDir + id + ".png"),                              // art if present
+        };
+        return new List<ItemDef>
+        {
+            D("tripleT", "Triple T", new Color(0.80f, 0.55f, 0.25f), 100, 220),
+            D("magnifier", "แว่นขยาย\nMagnifier", new Color(0.22f, 0.22f, 0.26f), 124, 120),
+            D("diamond", "เพชร\nDiamond", new Color(0.25f, 0.80f, 0.95f), 128, 80),
+            D("heart", "หัวใจ\nHeart", new Color(0.90f, 0.20f, 0.30f), 100, 90),
+            D("glasses", "แว่นตา\nGlasses", new Color(0.40f, 0.32f, 0.80f), 160, 94),
+            D("mug", "ถ้วยแก้ว\nGlass mug", new Color(0.55f, 0.72f, 0.80f), 104, 112),
+        };
+    }
+
+    static Level[] LeftFeeds() => new[]
+    {
+        new Level("BrainRot", new Color(0.22f, 0.17f, 0.12f))
+        {
+            id = "brainrot", user = "brainrot.daily", likes = 98_000, comments = 2, shares = 3_100,
+            caption = "Missing Triple T ??? การหายตัวไปอย่างปริศนาของมีมดังในเน็ต บางทีเค้าแค่อาจจะซ่อนตัวอยู่ที่ไหนสักแห่ง #TripleT #fyp",
+            pictureLabel = "BRAIN ROT\nMISSING poster", solvedLabel = "FOUND!\nTriple T is back",
+            puzzle = new Puzzle { accepts = "tripleT", pos = new Vector2(16, -30), size = new Vector2(175, 600),
+                                  silhouette = true, noHint = true, consume = true, reward = "magnifier", rewardPos = new Vector2(120, -200) },
+            thread = new[] { C("detective.k", "3h", "เคยเห็นตัวนี้ในคอมเม้นข่าวนะ..."), C("Skibidi.Dop", "2h", "So cool!", false, 4) },
+        },
+        new Level("Meme", new Color(0.86f, 0.86f, 0.88f))
+        {
+            id = "meme", user = "harold.coffee", likes = 1_200_000, comments = 2, shares = 45_000,
+            caption = "การดื่มกาแฟให้ดื่มด่ำแบบฟินใจ ต้องดื่มกับถ้วยที่สวยโดนใจเท่านั้น ฉันเลยตามหาแก้วสุดพิเศษสำหรับการดื่มนี้ #TripleT #fyp",
+            pictureLabel = "MEME PERSON\ncoffee, no cup", solvedLabel = "Perfect mug.\nPerfect coffee.",
+            puzzle = new Puzzle { accepts = "mug", pos = new Vector2(109, -24), size = new Vector2(104, 112), hint = "hand", consume = true },
+            thread = new[] { C("Skibidi.Dop", "2d", "ส่งใจให้ลุง <3", false, 12, "heart"), C("coffee.lover", "1d", "แก้วสวยๆ หาได้ที่ไหน?") },
+        },
+    };
+
+    static Level[] RightFeeds() => new[]
+    {
+        new Level("News", new Color(0.14f, 0.19f, 0.33f))
+        {
+            id = "news", user = "breaking.news.th", likes = 23_000, comments = 2, shares = 8_800,
+            caption = "ฉันเห็นข่าวนี้ก็กลัวการเข้าห้องน้ำบ้านไปแล้ว แต่ว่าทำไมหน้าตานักข่าวเหมือนคนในรูปเลย หรือคิดไปเอง?? #TripleT #fyp",
+            pictureLabel = "BREAKING NEWS\nBATHROOM INTRUDER?", solvedLabel = "BREAKING NEWS\nthe anchor IS the sketch",
+            startItems = new[] { ("mug", new Vector2(150, -170)) },
+            puzzle = new Puzzle { accepts = "glasses", pos = new Vector2(-190, 92), size = new Vector2(110, 50), hint = "face" },
+            decals = new[]
+            {
+                new Decal { text = "MATCH!", pos = new Vector2(-60, 200), width = 220, size = 44, color = new Color(1f, 0.85f, 0.2f), outline = true, rot = -8, solvedOnly = true },
+            },
+            thread = new[] { C("Skibidi.Dop", "2d", "เจอเจ้านี่ซ่อนอยู่ในห้องน้ำ!", false, 7, "tripleT"), C("mint.cat", "1d", "นักข่าวหน้าเหมือนรูปเลย แค่ขาดแว่น 555") },
+        },
+        new Level("Gem", new Color(0.92f, 0.90f, 0.86f))
+        {
+            id = "gem", user = "archaeo.lab", likes = 56_000, comments = 2, shares = 900,
+            caption = "นักโบราณคดีประกาศตามหาเครื่องมือที่สูญหาย นั่นสำคัญมากในการใช้ตรวจสอบวัตถุโบราณ #TripleT #fyp",
+            pictureLabel = "GEM FOUND PEAK\nlost his tool", solvedLabel = "GEM ALERT!",
+            puzzle = new Puzzle { accepts = "magnifier", pos = new Vector2(-50, 160), size = new Vector2(200, 170), hint = "hand", consume = true,
+                                  reward = "diamond", rewardPos = new Vector2(-150, -170) },
+            thread = new[] { C("museum.th", "5h", "แว่นขยายหายไปไหน?"), C("Skibidi.Dop", "1h", "GEM ALERT soon?") },
+        },
+        new Level("Hero", new Color(0.74f, 0.71f, 0.90f))
+        {
+            id = "hero", user = "astra.hero", likes = 9_999, comments = 2, shares = 77_000,
+            caption = "ขวัญใจของชาวเมืองดาว Astra กำลังอ่อนแอจากปีศาจหนูยักษ์ ช่วยกันกดส่งแรงใจแก่ฮีโร่ของเรา #SaveTheWorld #ข่าวเด็ด #ชัวร์ก่อนแชร์",
+            pictureLabel = "THE STRONGEST ONE\nvs\nBIG BAD RAT", solvedLabel = "Nah, I'd win.",
+            puzzle = new Puzzle { accepts = "heart", likeSlot = true, reward = "glasses", rewardPos = new Vector2(-120, -260) },
+            thread = new[] { C("astra.fan", "3h", "ปุ่มหัวใจหายไปไหน??"), C("Skibidi.Dop", "1h", "Nah, I'd win.") },
+        },
+    };
+
+    // Plain prototype (Tools > Build Phone Scene)
+    static Level[] LeftLevels() => new[]
+    {
+        new Level("Level1", new Color(0.55f, 0.8f, 0.95f), ("Ball", new Color(1f, 0.4f, 0.3f)), ("Key", new Color(1f, 0.85f, 0.2f)))
+        {
+            user = "chef_tony", caption = "Found a key on the beach today. Whose is it?",
+            likes = 500_000, comments = 12, shares = 4563,
+            thread = new[] { C("Skibidi.Dop", "2d", "So cool!", false, 3), C("Skibidi.Dop", "2d", "So cool!", true, 1), C("mint.cat", "1d", "That key opens something...") },
+        },
+        new Level("Level2", new Color(0.6f, 0.9f, 0.6f), ("Leaf", new Color(0.2f, 0.6f, 0.2f)), ("Rock", new Color(0.5f, 0.5f, 0.5f)))
+        {
+            user = "garden.gram", caption = "Morning walk in the garden", likes = 12_400, comments = 3, shares = 210,
+            thread = new[] { C("leafy", "5h", "Beautiful!"), C("rock_fan", "3h", "Nice rock", true) },
+        },
+        new Level("Level3", new Color(0.3f, 0.3f, 0.5f), ("Moon", new Color(1f, 1f, 0.8f)))
+        {
+            user = "night.owl", caption = "The moon looks close tonight", likes = 87_000, comments = 2, shares = 1200,
+            thread = new[] { C("star.gazer", "1h", "Can I borrow it?", false, 8) },
+        },
+    };
+
+    static Level[] RightLevels() => new[]
+    {
+        new Level("Level1", new Color(0.95f, 0.75f, 0.6f), ("Cup", new Color(0.6f, 0.4f, 0.9f)), ("Book", new Color(0.3f, 0.5f, 0.9f)))
+        {
+            user = "cozy.reads", caption = "Locked diary... need a key", likes = 3_200, comments = 4, shares = 56,
+            thread = new[] { C("Skibidi.Dop", "2d", "So cool!"), C("bookworm", "1d", "Check the other feed", true, 2) },
+        },
+        new Level("Level2", new Color(0.95f, 0.9f, 0.6f), ("Star", new Color(1f, 0.6f, 0.9f)))
+        {
+            user = "sunny.day", caption = "Missing something round to play with", likes = 940, comments = 1, shares = 12,
+            thread = new[] { C("kid.k", "4h", "A ball would be fun!") },
+        },
+        new Level("Level3", new Color(0.9f, 0.6f, 0.7f), ("Box", new Color(0.6f, 0.4f, 0.2f)), ("Gem", new Color(0.2f, 0.9f, 0.9f)))
+        {
+            user = "treasure.hunt", caption = "The box only opens at night", likes = 1_250_000, comments = 3, shares = 9800,
+            thread = new[] { C("night.owl", "2h", "Moonlight?", false, 40), C("Skibidi.Dop", "1h", "So cool!", true) },
+        },
+    };
+
+    // ------------------------------------------------------------------ scene and phone
+
+    static UnityEngine.SceneManagement.Scene NewScene(out Transform canvas, Vector2 referenceResolution)
+    {
+        var scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
         var cam = Camera.main;
         cam.orthographic = true;
         cam.clearFlags = CameraClearFlags.SolidColor;
@@ -31,63 +280,846 @@ public static class PhoneSceneBuilder
         canvasGO.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
         var scaler = canvasGO.GetComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1920, 1080);
+        scaler.referenceResolution = referenceResolution;
         scaler.matchWidthOrHeight = 0.5f;
-
-        MakePhone(canvasGO.transform, "PhoneLeft", -380, new[]
-        {
-            new Level("Level1", new Color(0.55f, 0.8f, 0.95f), ("Ball", new Color(1f, 0.4f, 0.3f)), ("Key", new Color(1f, 0.85f, 0.2f))),
-            new Level("Level2", new Color(0.6f, 0.9f, 0.6f),   ("Leaf", new Color(0.2f, 0.6f, 0.2f)), ("Rock", new Color(0.5f, 0.5f, 0.5f))),
-            new Level("Level3", new Color(0.3f, 0.3f, 0.5f),   ("Moon", new Color(1f, 1f, 0.8f))),
-        });
-        MakePhone(canvasGO.transform, "PhoneRight", 380, new[]
-        {
-            new Level("Level1", new Color(0.95f, 0.75f, 0.6f), ("Cup", new Color(0.6f, 0.4f, 0.9f)), ("Book", new Color(0.3f, 0.5f, 0.9f))),
-            new Level("Level2", new Color(0.95f, 0.9f, 0.6f),  ("Star", new Color(1f, 0.6f, 0.9f))),
-            new Level("Level3", new Color(0.9f, 0.6f, 0.7f),   ("Box", new Color(0.6f, 0.4f, 0.2f)), ("Gem", new Color(0.2f, 0.9f, 0.9f))),
-        });
-
-        EditorSceneManager.SaveScene(scene, ScenePath);
-        Debug.Log("Phone scene built at " + ScenePath);
+        canvas = canvasGO.transform;
+        return scene;
     }
 
-    struct Level
+    /// <param name="art">null builds the plain prototype pages; otherwise feed pages with UI.</param>
+    static PhoneScreen MakePhone(Transform canvas, string name, float x, Level[] levels, Art art)
     {
-        public string name; public Color picture; public (string, Color)[] items;
-        public Level(string n, Color p, params (string, Color)[] i) { name = n; picture = p; items = i; }
-    }
-
-    static void MakePhone(Transform canvas, string name, float x, Level[] levels)
-    {
-        var body = NewUI(name, canvas, new Vector2(x, 0), new Vector2(480, 900));
-        body.gameObject.AddComponent<Image>().color = new Color(0.05f, 0.05f, 0.06f);
+        var body = NewUI(name, canvas, new Vector2(x, 0), art != null ? HandArt.PhoneSize : ScreenSize + new Vector2(40, 80));
+        var bodyImg = body.gameObject.AddComponent<Image>();
+        bodyImg.color = new Color(0.05f, 0.05f, 0.06f);
+        if (art != null)
+        {
+            // The PhoneFrame overlay (added last) draws the body, rounded glass corners and island.
+            bodyImg.color = Color.clear;
+            bodyImg.raycastTarget = false;
+        }
 
         // Screen: masks the pages and handles reel swiping
         var screen = NewUI("Screen", body, Vector2.zero, ScreenSize);
-        screen.gameObject.AddComponent<Image>().color = Color.black;
+        var screenImg = screen.gameObject.AddComponent<Image>();
+        screenImg.color = Color.black;
         screen.gameObject.AddComponent<RectMask2D>();
         var phone = screen.gameObject.AddComponent<PhoneScreen>();
 
         var content = NewUI("Content", screen, Vector2.zero, ScreenSize);
         phone.content = content;
 
+        if (art != null) body.gameObject.AddComponent<PhoneShake>();     // "haptic" shake (visual only)
+        CommentSheet sheet = art != null ? MakeCommentSheet(screen, phone, art) : null;
+
         for (int l = 0; l < levels.Length; l++)
         {
-            var lv = levels[l];
-            var page = NewUI(lv.name, content, new Vector2(0, -l * ScreenSize.y), ScreenSize);
-            page.gameObject.AddComponent<Image>().color = lv.picture; // assign this level's picture here
+            var page = NewUI(levels[l].name, content, new Vector2(0, -l * ScreenSize.y), ScreenSize);
+            if (art == null) SimplePage(page, levels[l]);
+            else FeedPage(page, levels[l], art, sheet);
+        }
 
-            for (int i = 0; i < lv.items.Length; i++)
+        // Reels top bar over the pages, then the comment sheet over everything.
+        if (art != null) MakeReelsChrome(screen, art);
+        if (sheet) sheet.transform.SetAsLastSibling();
+
+        if (art != null)
+        {
+            // Frame on top of the glass: rounds the screen corners and adds the sticker edge.
+            var box = HandArt.FrameBox;
+            var frame = NewUI("Frame", body, box.center, box.size);
+            var fi = frame.gameObject.AddComponent<Image>();
+            fi.sprite = HandArt.PhoneFrame;
+            fi.raycastTarget = false;
+            return phone;
+        }
+
+        var notch = NewUI("Notch", body, new Vector2(0, ScreenSize.y / 2 + 20), new Vector2(120, 16));
+        notch.gameObject.AddComponent<Image>().color = new Color(0.2f, 0.2f, 0.22f);
+        return phone;
+    }
+
+    static void SimplePage(RectTransform page, Level lv)
+    {
+        page.gameObject.AddComponent<Image>().color = lv.picture; // assign this level's picture here
+        MakeItems(page, lv);
+    }
+
+    static void MakeItems(RectTransform parent, Level lv)
+    {
+        for (int i = 0; i < lv.items.Length; i++)
+        {
+            var (itemName, c) = lv.items[i];
+            var item = NewUI(itemName, parent, new Vector2(-100 + i * 200, -150 + i * 200), new Vector2(96, 96));
+            item.gameObject.AddComponent<Image>().color = c; // assign item sprite here
+            item.gameObject.AddComponent<DraggableItem>();
+        }
+    }
+
+    // ------------------------------------------------------------------ feed page
+
+    /// Layers, back to front: Picture -> ItemLayer -> Scrim -> Overlay (info block + action column).
+    static void FeedPage(RectTransform page, Level lv, Art art, CommentSheet sheet)
+    {
+        var post = page.gameObject.AddComponent<FeedPost>();
+        post.username = lv.user;
+        post.caption = lv.caption;
+        post.commentCount = lv.comments;
+        post.comments = lv.thread.ToList();
+        post.sheet = sheet;
+
+        // 1. Picture (primary, full bleed). Clicks on it bubble to FeedPost for double-tap like.
+        //    Final art: Assets/Art/Feeds/<id>.png (and <id>_solved.png); until then a labelled colour.
+        var picture = Stretch("Picture", page);
+        var pictureImg = picture.gameObject.AddComponent<Image>();
+        var pictureArt = lv.id != null ? ArtSprite(FeedArtDir + lv.id + ".png") : null;
+        Text pictureLabel = null;
+        // Slow "video" zoom pivots on the puzzle spot, so the spot stays put on the picture.
+        var focus = lv.puzzle != null && !lv.puzzle.likeSlot ? lv.puzzle.pos : Vector2.zero;
+        picture.pivot = new Vector2(0.5f + focus.x / ScreenSize.x, 0.5f + focus.y / ScreenSize.y);
+        picture.offsetMin = picture.offsetMax = Vector2.zero;
+        if (pictureArt) { pictureImg.sprite = pictureArt; pictureImg.preserveAspect = false; }
+        else
+        {
+            pictureImg.color = lv.picture;
+            if (!string.IsNullOrEmpty(lv.pictureLabel))
             {
-                var (itemName, c) = lv.items[i];
-                var item = NewUI(itemName, page, new Vector2(-100 + i * 200, -150 + i * 200), new Vector2(100, 100));
-                item.gameObject.AddComponent<Image>().color = c; // assign item sprite here
-                item.gameObject.AddComponent<DraggableItem>();
+                var lbl = Place(NewUI("PlaceholderLabel", picture, Vector2.zero, Vector2.zero),
+                    new Vector2(0, 1), new Vector2(1, 1), new Vector2(0.5f, 1), new Vector2(0, -56), new Vector2(-64, 120));
+                pictureLabel = MakeText(lbl, lv.pictureLabel, 26, new Color(1, 1, 1, 0.75f), art.font, TextAnchor.UpperCenter);
+                pictureLabel.fontStyle = FontStyle.Bold;
+                var dark = lv.picture.grayscale > 0.6f;
+                if (dark) pictureLabel.color = new Color(0, 0, 0, 0.6f);
             }
         }
 
-        var notch = NewUI("Notch", body, new Vector2(0, 430), new Vector2(120, 16));
-        notch.gameObject.AddComponent<Image>().color = new Color(0.2f, 0.2f, 0.22f);
+        // Text on the picture (BREAKING NEWS, VS, ...): part of the "video", zooms with it.
+        var solvedDecals = new List<GameObject>();
+        foreach (var d in lv.decals)
+        {
+            var go = MakeDecal(picture, d, art);
+            if (d.solvedOnly) { solvedDecals.Add(go); go.SetActive(false); }
+        }
+
+        // 2. Items
+        var items = Stretch("ItemLayer", page);
+        post.itemLayer = items;
+        if (lv.id == null) MakeItems(items, lv);
+        foreach (var (itemId, pos) in lv.startItems)
+            ((RectTransform)ItemCatalog.Create(catalog.Get(itemId), items, art.font, art.circle).transform).anchoredPosition = pos;
+        if (lv.puzzle != null)
+        {
+            MakePuzzle(page, items, lv, art, post, pictureImg, pictureLabel);
+            page.GetComponent<FeedPuzzle>().showOnSolve = solvedDecals.ToArray();
+        }
+
+        // 3. Bottom scrim keeps white text readable on any picture.
+        var scrim = Place(NewUI("Scrim", page, Vector2.zero, Vector2.zero),
+            new Vector2(0, 0), new Vector2(1, 0), new Vector2(0.5f, 0), Vector2.zero, new Vector2(0, L.ScrimHeight));
+        var scrimImg = scrim.gameObject.AddComponent<Image>();
+        scrimImg.sprite = art.scrim; scrimImg.raycastTarget = false;
+
+        // 4. Overlay
+        var overlay = Stretch("Overlay", page);
+
+        var bigHeart = NewUI("BigHeart", overlay, new Vector2(0, 32), new Vector2(120, 120));
+        var bh = bigHeart.gameObject.AddComponent<Image>();
+        bh.sprite = art.heartFilled; bh.color = new Color(1, 1, 1, 0); bh.raycastTarget = false;
+        post.bigHeart = bh;
+
+        MakeActionColumn(overlay, lv, art, post);
+        var marquee = MakeInfoBlock(overlay, lv, art);
+
+        // Hero: the like button is missing until the heart is dropped on its empty slot.
+        if (lv.puzzle != null && lv.puzzle.likeSlot) MakeLikeSlot(page, lv, art, post);
+
+        // Reel playback: audio disc, progress bar, slow zoom, scrolling audio line.
+        var disc = Place(NewUI("AudioDisc", overlay, Vector2.zero, Vector2.zero),
+            new Vector2(1, 0), new Vector2(1, 0), new Vector2(0.5f, 0.5f),
+            new Vector2(-(L.Margin + L.ActionColumnWidth / 2f), L.Margin + 24), new Vector2(40, 40));
+        var di = disc.gameObject.AddComponent<Image>();
+        di.sprite = art.avatar; di.raycastTarget = false;
+        var track = Place(NewUI("Progress", page, Vector2.zero, Vector2.zero),
+            new Vector2(0, 0), new Vector2(1, 0), new Vector2(0.5f, 0), new Vector2(0, 6), new Vector2(-48, 3));
+        var ti = track.gameObject.AddComponent<Image>();
+        ti.color = new Color(1, 1, 1, 0.25f); ti.raycastTarget = false;
+        var fill = NewUI("Fill", track, Vector2.zero, Vector2.zero);
+        fill.anchorMin = Vector2.zero; fill.anchorMax = new Vector2(0, 1); fill.pivot = new Vector2(0, 0.5f);
+        fill.offsetMin = fill.offsetMax = Vector2.zero;
+        var fi = fill.gameObject.AddComponent<Image>();
+        fi.color = Color.white; fi.raycastTarget = false;
+
+        var reel = page.gameObject.AddComponent<ReelPlayback>();
+        reel.phone = page.GetComponentInParent<PhoneScreen>();
+        reel.picture = picture;
+        reel.progressFill = fill;
+        reel.marquee = marquee;
+        reel.disc = disc;
+    }
+
+    class Decal
+    {
+        public string text; public Vector2 pos; public float width = 300; public int size = 20;
+        public Color color = Color.white; public Color? bg; public float rot; public bool bold = true;
+        public bool outline; public bool solvedOnly;
+    }
+
+    static Decal T(string text, float x, float y, int size, float width = 300) =>
+        new Decal { text = text, pos = new Vector2(x, y), size = size, width = width };
+
+    // Bold graphic label on the picture, optionally on a colour block and tilted.
+    static GameObject MakeDecal(RectTransform picture, Decal d, Art art)
+    {
+        var rt = NewUI("Decal", picture, d.pos, new Vector2(d.width, d.size * 1.6f * (d.text.Split('\n').Length)));
+        rt.localRotation = Quaternion.Euler(0, 0, d.rot);
+        if (d.bg.HasValue)
+        {
+            var bgImg = rt.gameObject.AddComponent<Image>();
+            bgImg.color = d.bg.Value; bgImg.raycastTarget = false;
+            var o = rt.gameObject.AddComponent<Outline>();
+            o.effectColor = Color.white; o.effectDistance = new Vector2(3, -3);
+        }
+        var t = MakeText(Stretch("Text", rt), d.text, d.size, d.color, art.font, TextAnchor.MiddleCenter);
+        if (d.bold) t.fontStyle = FontStyle.Bold;
+        if (d.outline)
+        {
+            var o = t.gameObject.AddComponent<Outline>();
+            o.effectColor = new Color(0.06f, 0.06f, 0.07f); o.effectDistance = new Vector2(3, -3);
+        }
+        return rt.gameObject;
+    }
+
+    // Reels top bar, fixed over the feed: status line, "Reels", camera. Never blocks swipes.
+    static void MakeReelsChrome(RectTransform screen, Art art)
+    {
+        var chrome = Stretch("ReelsChrome", screen);
+        var topScrim = Place(NewUI("TopScrim", chrome, Vector2.zero, Vector2.zero),
+            new Vector2(0, 1), new Vector2(1, 1), new Vector2(0.5f, 0.5f), new Vector2(0, -80), new Vector2(0, 160));
+        topScrim.localRotation = Quaternion.Euler(0, 0, 180);
+        var ts = topScrim.gameObject.AddComponent<Image>();
+        ts.sprite = art.scrim; ts.raycastTarget = false;
+
+        var time = Place(NewUI("Time", chrome, Vector2.zero, Vector2.zero),
+            new Vector2(0, 1), new Vector2(0, 1), new Vector2(0, 0.5f), new Vector2(32, -24), new Vector2(80, 20));
+        MakeText(time, "9:41", 15, Color.white, art.font, TextAnchor.MiddleLeft).fontStyle = FontStyle.Bold;
+        var net = Place(NewUI("Network", chrome, Vector2.zero, Vector2.zero),
+            new Vector2(1, 1), new Vector2(1, 1), new Vector2(1, 0.5f), new Vector2(-64, -24), new Vector2(40, 20));
+        MakeText(net, "5G", 13, Color.white, art.font, TextAnchor.MiddleRight).fontStyle = FontStyle.Bold;
+        var bat = Place(NewUI("Battery", chrome, Vector2.zero, Vector2.zero),
+            new Vector2(1, 1), new Vector2(1, 1), new Vector2(1, 0.5f), new Vector2(-30, -24), new Vector2(26, 12));
+        var bi = bat.gameObject.AddComponent<Image>(); bi.color = Color.white; bi.raycastTarget = false;
+        Rounded(bi, art, 3);
+
+        var title = Place(NewUI("Title", chrome, Vector2.zero, Vector2.zero),
+            new Vector2(0, 1), new Vector2(0, 1), new Vector2(0, 0.5f), new Vector2(L.Margin, -68), new Vector2(200, 32));
+        var tt = MakeText(title, "Reels", 30, Color.white, art.font, TextAnchor.MiddleLeft);
+        tt.fontStyle = FontStyle.Bold;
+        SoftShadow(tt.gameObject);
+        var cam = Place(NewUI("Camera", chrome, Vector2.zero, Vector2.zero),
+            new Vector2(1, 1), new Vector2(1, 1), new Vector2(1, 0.5f), new Vector2(-L.Margin, -68), new Vector2(30, 30));
+        var ci = cam.gameObject.AddComponent<Image>();
+        ci.sprite = art.camera; ci.raycastTarget = false;
+        SoftShadow(cam.gameObject);
+        foreach (var g in chrome.GetComponentsInChildren<Graphic>()) g.raycastTarget = false;
+    }
+
+    // ------------------------------------------------------------------ feed puzzles
+
+    static void MakePuzzle(RectTransform page, RectTransform items, Level lv, Art art, FeedPost post, Image picture, Text pictureLabel)
+    {
+        var p = lv.puzzle;
+        var puzzle = page.gameObject.AddComponent<FeedPuzzle>();
+        puzzle.feedId = lv.id;
+        puzzle.picture = picture;
+        puzzle.solvedPicture = ArtSprite(FeedArtDir + lv.id + "_solved.png");
+        puzzle.pictureLabel = pictureLabel;
+        puzzle.solvedLabel = lv.solvedLabel;
+        puzzle.burstSprite = art.burst;
+
+        if (!p.likeSlot)
+        {
+            // The spot on the picture (silhouette / hand / face).
+            var spot = NewUI("DropSpot_" + p.accepts, items, p.pos, p.size);
+            spot.SetAsFirstSibling();                                   // under loose items
+            var target = spot.gameObject.AddComponent<DropTarget>();
+            target.accepts = p.accepts;
+            target.consume = p.consume;
+            if (!p.noHint) target.hint = MakeSpotHint(spot, p, art).gameObject;
+            puzzle.target = target;
+        }
+
+        if (!string.IsNullOrEmpty(p.reward))
+        {
+            var reward = ItemCatalog.Create(catalog.Get(p.reward), items, art.font, art.circle);
+            var rrt = (RectTransform)reward.transform;
+            rrt.anchoredPosition = p.rewardPos;
+            puzzle.reward = rrt;
+            reward.gameObject.SetActive(false);
+        }
+    }
+
+    // Placeholder look of an empty spot: a black silhouette (Brain Rot) or a dashed-looking zone.
+    static RectTransform MakeSpotHint(RectTransform spot, Puzzle p, Art art)
+    {
+        var hint = Stretch("Hint", spot);
+        var img = hint.gameObject.AddComponent<Image>();
+        img.raycastTarget = false;
+        img.sprite = art.circle; img.type = Image.Type.Sliced;
+        if (p.silhouette)
+        {
+            img.color = new Color(0.02f, 0.02f, 0.02f, 0.95f);
+            img.pixelsPerUnitMultiplier = 31f / 60f;
+            var shape = ArtSprite(FeedArtDir + "brainrot_silhouette.png");
+            if (shape) { img.sprite = shape; img.type = Image.Type.Simple; img.preserveAspect = true; img.color = Color.white; }
+            var stamp = Place(NewUI("Missing", hint, Vector2.zero, Vector2.zero),
+                new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0.5f), new Vector2(0, 40), new Vector2(220, 56));
+            stamp.localRotation = Quaternion.Euler(0, 0, 18);
+            var t = MakeText(stamp, "MISSING", 34, new Color(0.9f, 0.1f, 0.15f, 0.9f), art.font, TextAnchor.MiddleCenter);
+            t.fontStyle = FontStyle.Bold;
+            var o = t.gameObject.AddComponent<Outline>();
+            o.effectColor = new Color(0.9f, 0.1f, 0.15f, 0.9f); o.effectDistance = new Vector2(2, -2);
+        }
+        else
+        {
+            // A soft glowing ring: says "something goes here" without spelling it out.
+            img.color = new Color(1, 1, 1, 0.14f);
+            img.pixelsPerUnitMultiplier = 31f / 60f;
+            var o = hint.gameObject.AddComponent<Outline>();
+            o.effectColor = new Color(1, 1, 1, 0.55f); o.effectDistance = new Vector2(2, -2);
+            hint.gameObject.AddComponent<HintPulse>();
+        }
+        return hint;
+    }
+
+    // Hero: an empty like slot ("???") takes the like button's place in the action column.
+    static void MakeLikeSlot(RectTransform page, Level lv, Art art, FeedPost post)
+    {
+        var puzzle = page.GetComponent<FeedPuzzle>();
+        var likeRoot = post.like.gameObject;
+        var col = likeRoot.transform.parent;
+
+        var slot = NewUI("HeartSlot", col, Vector2.zero, Vector2.zero);
+        slot.SetSiblingIndex(likeRoot.transform.GetSiblingIndex());
+        Fixed(slot, L.ActionColumnWidth, L.ActionGroupHeight);
+        var hit = slot.gameObject.AddComponent<Image>();
+        hit.color = Color.clear;
+        var hint = Stretch("Hint", slot);
+        var t = MakeText(hint, "???", 22, L.LikeRed, art.font, TextAnchor.MiddleCenter);
+        t.fontStyle = FontStyle.Bold;
+        SoftShadow(t.gameObject);
+
+        var target = slot.gameObject.AddComponent<DropTarget>();
+        target.accepts = lv.puzzle.accepts;
+        target.consume = true;                 // the heart turns into the like button
+        target.hint = hint.gameObject;
+
+        puzzle.target = target;
+        puzzle.needsLike = true;
+        puzzle.like = post.like;
+        puzzle.showOnDrop = new[] { likeRoot };
+        puzzle.hideOnDrop = new[] { slot.gameObject };
+        likeRoot.SetActive(false);
+    }
+
+    // Top-centre counter and the level-clear banner.
+    static void MakeLevelProgress(Transform canvas, Art art)
+    {
+        var progress = canvas.gameObject.AddComponent<LevelProgress>();
+
+        var pill = Place(NewUI("FeedsCounter", canvas, Vector2.zero, Vector2.zero),
+            new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -24), new Vector2(240, 44));
+        var pi = pill.gameObject.AddComponent<Image>();
+        pi.color = new Color(0.06f, 0.06f, 0.07f); pi.raycastTarget = false;
+        Rounded(pi, art, 22);
+        var po = pill.gameObject.AddComponent<Outline>();
+        po.effectColor = Color.white; po.effectDistance = new Vector2(3, -3);
+        var pt = MakeText(Stretch("Label", pill), "0/5 feeds fixed", 22, Color.white, art.font, TextAnchor.MiddleCenter);
+        pt.fontStyle = FontStyle.Bold;
+        progress.counter = pt;
+
+        var banner = NewUI("LevelClear", canvas, Vector2.zero, new Vector2(640, 220));
+        var bi = banner.gameObject.AddComponent<Image>();
+        bi.color = new Color(0.06f, 0.06f, 0.07f); bi.raycastTarget = false;
+        Rounded(bi, art, 32);
+        var bo = banner.gameObject.AddComponent<Outline>();
+        bo.effectColor = Color.white; bo.effectDistance = new Vector2(6, -6);
+        var title = Place(NewUI("Title", banner, Vector2.zero, Vector2.zero),
+            new Vector2(0, 0.5f), new Vector2(1, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 24), new Vector2(-48, 72));
+        var tt = MakeText(title, "ALL FEEDS FIXED!", 52, Color.white, art.font, TextAnchor.MiddleCenter);
+        tt.fontStyle = FontStyle.Bold;
+        var sub = Place(NewUI("Sub", banner, Vector2.zero, Vector2.zero),
+            new Vector2(0, 0.5f), new Vector2(1, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, -44), new Vector2(-48, 40));
+        MakeText(sub, "#TripleT #fyp", 22, new Color(1, 1, 1, 0.7f), art.font, TextAnchor.MiddleCenter);
+        progress.clearBanner = banner;
+    }
+
+    // Right action column: 48 wide, 16 from the right edge, bottom 96 above the screen bottom.
+    static void MakeActionColumn(RectTransform overlay, Level lv, Art art, FeedPost post)
+    {
+        float h = 3 * L.ActionGroupHeight + 2 * L.ActionSpacing;
+        var col = Place(NewUI("ActionColumn", overlay, Vector2.zero, Vector2.zero),
+            new Vector2(1, 0), new Vector2(1, 0), new Vector2(1, 0),
+            new Vector2(-L.Margin, L.ActionColumnBottom), new Vector2(L.ActionColumnWidth, h));
+        var v = col.gameObject.AddComponent<VerticalLayoutGroup>();
+        v.spacing = L.ActionSpacing;
+        v.childAlignment = TextAnchor.LowerCenter;
+        v.childControlWidth = v.childControlHeight = true;
+        v.childForceExpandWidth = v.childForceExpandHeight = false;
+
+        // Like
+        var (likeRoot, likeIcon, likeCount) = ActionGroup(col, "Like", art.heartOutline, art);
+        var like = likeRoot.gameObject.AddComponent<LikeButton>();
+        like.icon = likeIcon; like.offSprite = art.heartOutline; like.onSprite = art.heartFilled;
+        like.offColor = Color.white; like.onColor = L.LikeRed;
+        like.countLabel = likeCount; like.count = lv.likes;
+        likeCount.text = L.FormatCount(lv.likes);
+        post.like = like;
+
+        // Comment
+        var (commentRoot, _, commentCount) = ActionGroup(col, "Comment", art.comment, art);
+        var btn = commentRoot.gameObject.AddComponent<Button>();
+        btn.targetGraphic = commentRoot.GetComponent<Image>();
+        btn.transition = Selectable.Transition.None;
+        var nav = btn.navigation; nav.mode = Navigation.Mode.None; btn.navigation = nav;
+        commentCount.text = L.FormatCount(lv.comments);
+        post.commentButton = btn;
+        post.commentCountLabel = commentCount;
+
+        // Share (display only)
+        var (_, _, shareCount) = ActionGroup(col, "Share", art.share, art);
+        shareCount.text = L.FormatCount(lv.shares);
+    }
+
+    // One 48x56 action: icon 32 at the top, 4 gap, count 16, 4 bottom padding.
+    static (RectTransform, Image, Text) ActionGroup(RectTransform col, string name, Sprite icon, Art art)
+    {
+        var root = NewUI(name, col, Vector2.zero, Vector2.zero);
+        var hit = root.gameObject.AddComponent<Image>();
+        hit.color = Color.clear;                              // whole group is the tap target
+        Fixed(root, L.ActionColumnWidth, L.ActionGroupHeight);
+
+        var ic = Place(NewUI("Icon", root, Vector2.zero, Vector2.zero),
+            new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 0.5f),
+            new Vector2(0, -L.ActionIcon / 2f), new Vector2(L.ActionIcon, L.ActionIcon));
+        var img = ic.gameObject.AddComponent<Image>();
+        img.sprite = icon; img.raycastTarget = false;
+        SoftShadow(img.gameObject);
+
+        var label = Place(NewUI("Count", root, Vector2.zero, Vector2.zero),
+            new Vector2(0, 0), new Vector2(1, 0), new Vector2(0.5f, 0),
+            new Vector2(0, L.Half), new Vector2(0, L.CountHeight));
+        var t = MakeText(label, "", L.TypeCount, L.TextSecondary, art.font, TextAnchor.MiddleCenter);
+        SoftShadow(t.gameObject);
+        return (root, img, t);
+    }
+
+    // Bottom info block: 16 margins, 88 tall; avatar row (32) then caption.
+    static RectTransform MakeInfoBlock(RectTransform overlay, Level lv, Art art)
+    {
+        // Translucent black panel behind the text: keeps it readable on any picture colour.
+        // Extends one grid unit past the text on every side; clicks pass through to the post.
+        var panel = NewUI("InfoPanel", overlay, Vector2.zero, Vector2.zero);
+        panel.anchorMin = new Vector2(0, 0); panel.anchorMax = new Vector2(1, 0); panel.pivot = new Vector2(0, 0);
+        panel.offsetMin = new Vector2(L.Margin - L.Unit, L.Margin - L.Unit);
+        panel.offsetMax = new Vector2(-(L.Margin + L.ActionColumnWidth + L.Gutter) + L.Unit, L.Margin + L.InfoHeight + L.Unit);
+        var pi = panel.gameObject.AddComponent<Image>();
+        pi.color = L.TextPanel;
+        pi.raycastTarget = false;
+        Rounded(pi, art, 16);
+
+        var info = NewUI("InfoBlock", overlay, Vector2.zero, Vector2.zero);
+        info.anchorMin = new Vector2(0, 0); info.anchorMax = new Vector2(1, 0); info.pivot = new Vector2(0, 0);
+        info.offsetMin = new Vector2(L.Margin, L.Margin);
+        info.offsetMax = new Vector2(-(L.Margin + L.ActionColumnWidth + L.Gutter), L.Margin + L.InfoHeight);
+
+        var row = NewUI("AvatarRow", info, Vector2.zero, Vector2.zero);
+        row.anchorMin = new Vector2(0, 1); row.anchorMax = new Vector2(1, 1); row.pivot = new Vector2(0, 1);
+        row.offsetMin = new Vector2(0, -L.AvatarSize); row.offsetMax = Vector2.zero;
+        var h = row.gameObject.AddComponent<HorizontalLayoutGroup>();
+        h.spacing = L.Gutter;
+        h.childAlignment = TextAnchor.MiddleLeft;
+        h.childControlWidth = h.childControlHeight = true;
+        h.childForceExpandWidth = h.childForceExpandHeight = false;
+
+        var avatar = NewUI("Avatar", row, Vector2.zero, Vector2.zero);
+        var ai = avatar.gameObject.AddComponent<Image>();
+        ai.sprite = art.avatar; ai.raycastTarget = false;
+        Fixed(avatar, L.AvatarSize, L.AvatarSize);
+
+        var user = NewUI("Username", row, Vector2.zero, Vector2.zero);
+        var ut = MakeText(user, lv.user, L.TypeUsername, L.TextPrimary, art.font, TextAnchor.MiddleLeft);
+        ut.fontStyle = FontStyle.Bold;
+        ut.horizontalOverflow = HorizontalWrapMode.Overflow;
+        SoftShadow(ut.gameObject);
+
+        var follow = NewUI("Follow", row, Vector2.zero, Vector2.zero);
+        var fi = follow.gameObject.AddComponent<Image>();
+        fi.color = new Color(1, 1, 1, 0.18f);
+        fi.raycastTarget = false;                             // Follow is display-only for now
+        Rounded(fi, art, 8);
+        var fh = follow.gameObject.AddComponent<HorizontalLayoutGroup>();
+        fh.padding = new RectOffset(8, 8, 4, 4);
+        fh.childAlignment = TextAnchor.MiddleCenter;
+        fh.childControlWidth = fh.childControlHeight = true;
+        fh.childForceExpandWidth = fh.childForceExpandHeight = false;
+        var fle = follow.gameObject.AddComponent<LayoutElement>();
+        fle.preferredHeight = 30; fle.flexibleWidth = 0;
+        var ft = MakeText(NewUI("Label", follow, Vector2.zero, Vector2.zero), "Follow", L.TypeMeta, L.TextPrimary, art.font, TextAnchor.MiddleCenter);
+        ft.fontStyle = FontStyle.Bold;
+        ft.horizontalOverflow = HorizontalWrapMode.Overflow;
+
+        var cap = NewUI("Caption", info, Vector2.zero, Vector2.zero);
+        cap.anchorMin = new Vector2(0, 1); cap.anchorMax = new Vector2(1, 1); cap.pivot = new Vector2(0, 1);
+        cap.offsetMin = new Vector2(0, -L.InfoHeight + L.AudioRowHeight + L.Gutter);   // room for the audio line
+        cap.offsetMax = new Vector2(0, -(L.AvatarSize + L.Gutter));
+        var ct = MakeText(cap, lv.caption, L.TypeCaption, L.TextPrimary, art.font, TextAnchor.UpperLeft);
+        ct.verticalOverflow = VerticalWrapMode.Truncate;
+        SoftShadow(ct.gameObject);
+
+        // "♪ original audio" line, scrolling inside a mask (ReelPlayback moves it).
+        var audio = Place(NewUI("Audio", info, Vector2.zero, Vector2.zero),
+            new Vector2(0, 0), new Vector2(1, 0), new Vector2(0, 0), Vector2.zero, new Vector2(0, L.AudioRowHeight));
+        audio.gameObject.AddComponent<RectMask2D>();
+        var line = Place(NewUI("Marquee", audio, Vector2.zero, Vector2.zero),
+            new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(0, 0.5f), Vector2.zero, new Vector2(10, L.AudioRowHeight));
+        string a = $"♪  original audio · {lv.user}          ";
+        var at = MakeText(line, a + a, L.TypeMeta, L.TextSecondary, art.font, TextAnchor.MiddleLeft);
+        at.horizontalOverflow = HorizontalWrapMode.Overflow;
+        SoftShadow(at.gameObject);
+        return line;
+    }
+
+    // ------------------------------------------------------------------ comment sheet
+
+    static CommentSheet MakeCommentSheet(RectTransform screen, PhoneScreen phone, Art art)
+    {
+        var root = Stretch("CommentSheet", screen);
+        var sheet = root.gameObject.AddComponent<CommentSheet>();
+        sheet.phone = phone;
+        sheet.font = art.font;
+        sheet.avatarSprite = art.circle;
+        sheet.roundedSprite = art.circle;
+        sheet.heartOff = art.heartOutline;
+        sheet.heartOn = art.heartFilled;
+
+        // Dimmed area above the sheet: tap to close.
+        var backdrop = Stretch("Backdrop", root);
+        var bi = backdrop.gameObject.AddComponent<Image>();
+        bi.color = new Color(0, 0, 0, 0);
+        var bin = backdrop.gameObject.AddComponent<SheetInput>();
+        bin.sheet = sheet; bin.kind = SheetInput.Kind.Backdrop;
+        sheet.backdrop = bi;
+
+        // Panel: 488 tall plus 16 that hides below the screen, so only the top corners show round.
+        float panelH = L.SheetHeight + L.SheetRadius + L.SheetBounceRoom;
+        var panel = Place(NewUI("Panel", root, Vector2.zero, Vector2.zero),
+            new Vector2(0, 0), new Vector2(1, 0), new Vector2(0.5f, 0), new Vector2(0, -panelH), new Vector2(0, panelH));
+        var pi = panel.gameObject.AddComponent<Image>();
+        pi.color = L.SheetColor;
+        Rounded(pi, art, L.SheetRadius);
+        sheet.panel = panel;
+
+        // Header (48): grab handle + title. Drag down to close.
+        var header = Place(NewUI("Header", panel, Vector2.zero, Vector2.zero),
+            new Vector2(0, 1), new Vector2(1, 1), new Vector2(0.5f, 1), Vector2.zero, new Vector2(0, L.SheetHeaderHeight));
+        header.gameObject.AddComponent<Image>().color = Color.clear;
+        var hin = header.gameObject.AddComponent<SheetInput>();
+        hin.sheet = sheet; hin.kind = SheetInput.Kind.Header;
+
+        var handle = Place(NewUI("Handle", header, Vector2.zero, Vector2.zero),
+            new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -12), new Vector2(40, 4));
+        var hi = handle.gameObject.AddComponent<Image>();
+        hi.color = new Color(1, 1, 1, 0.35f); hi.raycastTarget = false;
+        Rounded(hi, art, 2);
+
+        var title = NewUI("Title", header, Vector2.zero, Vector2.zero);
+        title.anchorMin = Vector2.zero; title.anchorMax = Vector2.one;
+        title.offsetMin = new Vector2(L.Margin, 0); title.offsetMax = new Vector2(-L.Margin, -L.Margin);
+        var tt = MakeText(title, "Comments", L.TypeTitle, L.TextPrimary, art.font, TextAnchor.MiddleCenter);
+        tt.fontStyle = FontStyle.Bold;
+
+        var divider = Place(NewUI("Divider", header, Vector2.zero, Vector2.zero),
+            new Vector2(0, 0), new Vector2(1, 0), new Vector2(0.5f, 0), Vector2.zero, new Vector2(0, 1));
+        var di = divider.gameObject.AddComponent<Image>();
+        di.color = L.Divider; di.raycastTarget = false;
+
+        // Scrolling list.
+        var scrollRT = NewUI("Scroll", panel, Vector2.zero, Vector2.zero);
+        scrollRT.anchorMin = Vector2.zero; scrollRT.anchorMax = Vector2.one;
+        scrollRT.offsetMin = new Vector2(0, L.SheetRadius + L.SheetBounceRoom);
+        scrollRT.offsetMax = new Vector2(0, -L.SheetHeaderHeight);
+        var scroll = scrollRT.gameObject.AddComponent<SheetScrollRect>();
+        scroll.sheet = sheet;
+        scroll.horizontal = false;
+        scroll.vertical = true;
+        scroll.movementType = ScrollRect.MovementType.Elastic;
+        scroll.scrollSensitivity = 24;
+
+        var viewport = Stretch("Viewport", scrollRT);
+        viewport.gameObject.AddComponent<Image>().color = Color.clear;   // catches drags for the list
+        viewport.gameObject.AddComponent<RectMask2D>();
+
+        var list = NewUI("List", viewport, Vector2.zero, Vector2.zero);
+        list.anchorMin = new Vector2(0, 1); list.anchorMax = new Vector2(1, 1); list.pivot = new Vector2(0.5f, 1);
+        list.sizeDelta = Vector2.zero; list.anchoredPosition = Vector2.zero;
+        var v = list.gameObject.AddComponent<VerticalLayoutGroup>();
+        v.padding = new RectOffset(16, 16, 16, 16);
+        v.spacing = L.Margin;
+        v.childControlWidth = v.childControlHeight = true;
+        v.childForceExpandWidth = true; v.childForceExpandHeight = false;
+        list.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+        scroll.viewport = viewport;
+        scroll.content = list;
+        sheet.scroll = scroll;
+        sheet.listContent = list;
+
+        root.gameObject.SetActive(false);
+        return sheet;
+    }
+
+    // ------------------------------------------------------------------ hands
+
+    /// <summary>
+    /// Hand and phone cut-outs made by Tools/ArtGen/hands.mjs (run `node Tools/ArtGen/hands.mjs assets`).
+    /// Where each sprite sits comes from Assets/Art/Hands/layout.json, written by the same script,
+    /// in canvas units around the left phone's centre.
+    /// </summary>
+    static class HandArt
+    {
+        const string Dir = "Assets/Art/Hands/";
+
+        [System.Serializable] public class Box { public float x, y, w, h; public Rect Rect => new Rect(x, y, w, h); }
+        [System.Serializable] public class Point { public float x, y; public Vector2 V => new Vector2(x, y); }
+        [System.Serializable] public class Finger { public Box box; public Point pivot; }
+        [System.Serializable] public class Layout
+        {
+            public Box handBack, thumb, frame, phone, screen, canvas;
+            public Point thumbPivot;
+            public float thumbLength, phoneX;
+            public Finger[] fingers;
+        }
+
+        static Layout layout;
+        public static Layout L
+        {
+            get
+            {
+                if (layout != null) return layout;
+                var json = AssetDatabase.LoadAssetAtPath<TextAsset>(Dir + "layout.json");
+                if (json == null) throw new System.Exception("Missing " + Dir + "layout.json: run node Tools/ArtGen/hands.mjs assets");
+                return layout = JsonUtility.FromJson<Layout>(json.text);
+            }
+        }
+
+        public static Vector2 PhoneSize => L.phone.Rect.size;
+        public static Rect HandBackBox => L.handBack.Rect;
+        public static Rect ThumbBox => L.thumb.Rect;                      // base joint at 0,0
+        public static Rect FrameBox => L.frame.Rect;
+        public static Vector2 ThumbPivot => L.thumbPivot.V;
+
+        public static Sprite HandBack => Load("HandBack");
+        public static Sprite Thumb => Load("Thumb");
+        public static Sprite PhoneFrame => Load("PhoneFrame");
+        public static Sprite FingerSprite(int i) => Load("Finger" + i);
+
+        public static void Reset() => layout = null;
+
+        static Sprite Load(string name)
+        {
+            string path = Dir + name + ".png";
+            var ti = AssetImporter.GetAtPath(path) as TextureImporter;
+            if (ti == null) { Debug.LogError("Missing " + path + ": run node Tools/ArtGen/hands.mjs assets"); return null; }
+            if (ti.textureType != TextureImporterType.Sprite || ti.mipmapEnabled ||
+                ti.textureCompression != TextureImporterCompression.Uncompressed || ti.maxTextureSize < 4096)
+            {
+                ti.textureType = TextureImporterType.Sprite;
+                ti.spriteImportMode = SpriteImportMode.Single;
+                ti.alphaIsTransparency = true;
+                ti.mipmapEnabled = false;
+                ti.textureCompression = TextureImporterCompression.Uncompressed;   // keeps halftone dots crisp
+                ti.maxTextureSize = 4096;
+                ti.SaveAndReimport();
+            }
+            return AssetDatabase.LoadAssetAtPath<Sprite>(path);
+        }
+    }
+
+    // Hands are halftone cut-outs drawn for a LEFT hand around the phone centre.
+    // Each hand sits in a rig at the phone; the right hand's rig is mirrored (scale x = -1).
+    static RectTransform HandRig(Transform canvas, string name, float x, int side)
+    {
+        var rig = NewUI(name, canvas, new Vector2(x, 0), Vector2.zero);
+        rig.localScale = new Vector3(side < 0 ? 1 : -1, 1, 1);
+        return rig;
+    }
+
+    // Wrist, palm and four fingers: behind the phone (side -1 = left hand, +1 = right hand).
+    // Each finger is its own image pivoting at its base joint, animated by HandGrip.
+    static HandGrip MakeHandBack(Transform canvas, string name, float x, int side, PhoneScreen phone)
+    {
+        var rig = HandRig(canvas, name, x, side);
+        var box = HandArt.HandBackBox;
+        var hand = NewUI("Hand", rig, box.center, box.size);
+        var img = hand.gameObject.AddComponent<Image>();
+        img.sprite = HandArt.HandBack;           // replace with final hand art at the same size
+        img.raycastTarget = false;
+
+        var fingers = new List<RectTransform>();
+        for (int i = 0; i < HandArt.L.fingers.Length; i++)
+        {
+            var f = HandArt.L.fingers[i];
+            var fb = f.box.Rect;
+            var finger = NewUI("Finger" + i, rig, Vector2.zero, fb.size);
+            finger.pivot = new Vector2((f.pivot.x - fb.x) / fb.width, (f.pivot.y - fb.y) / fb.height);
+            finger.anchoredPosition = f.pivot.V;
+            var fi = finger.gameObject.AddComponent<Image>();
+            fi.sprite = HandArt.FingerSprite(i);
+            fi.raycastTarget = false;
+            fingers.Add(finger);
+        }
+
+        var grip = rig.gameObject.AddComponent<HandGrip>();
+        grip.phone = phone;
+        grip.fingers = fingers.ToArray();
+        return grip;
+    }
+
+    // Thumb: in front of the phone, pivoting at its base joint on the phone's edge.
+    // It rests beside the screen and only swings onto it while the feed is swiped.
+    static ThumbSwipe MakeThumb(Transform canvas, string name, float x, int side, PhoneScreen phone)
+    {
+        var rig = HandRig(canvas, name, x, side);
+        var box = HandArt.ThumbBox;
+        var thumb = NewUI("Thumb", rig, Vector2.zero, box.size);
+        thumb.pivot = new Vector2(-box.x / box.width, -box.y / box.height);   // base joint
+        thumb.anchoredPosition = HandArt.ThumbPivot;
+        var img = thumb.gameObject.AddComponent<Image>();
+        img.sprite = HandArt.Thumb;
+        img.raycastTarget = false;
+
+        var swipe = thumb.gameObject.AddComponent<ThumbSwipe>();
+        swipe.phone = phone;
+        swipe.rippleSprite = UISpriteFactory.Circle;
+        swipe.tipDistance = HandArt.L.thumbLength;
+        thumb.localRotation = Quaternion.Euler(0, 0, swipe.restAngle);
+        return swipe;
+    }
+
+    // ------------------------------------------------------------------ debug grid
+
+    static GameObject MakeGridOverlay(RectTransform screen, Art art)
+    {
+        var root = Stretch("GridOverlay", screen);
+        root.SetAsLastSibling();
+
+        var grid = Stretch("Grid8", root);
+        var gi = grid.gameObject.AddComponent<Image>();
+        gi.sprite = art.gridCell; gi.type = Image.Type.Tiled;
+        gi.color = new Color(0f, 1f, 1f, 0.18f); gi.raycastTarget = false;
+
+        var margin = new Color(1f, 0.2f, 0.2f, 0.15f);
+        Zone(root, "MarginLeft", new Vector2(0, 0), new Vector2(0, 1), new Vector2(0, 0.5f), Vector2.zero, new Vector2(L.Margin, 0), margin);
+        Zone(root, "MarginRight", new Vector2(1, 0), new Vector2(1, 1), new Vector2(1, 0.5f), Vector2.zero, new Vector2(L.Margin, 0), margin);
+        Zone(root, "MarginTop", new Vector2(0, 1), new Vector2(1, 1), new Vector2(0.5f, 1), Vector2.zero, new Vector2(0, L.Margin), margin);
+        Zone(root, "MarginBottom", new Vector2(0, 0), new Vector2(1, 0), new Vector2(0.5f, 0), Vector2.zero, new Vector2(0, L.Margin), margin);
+
+        float colH = 3 * L.ActionGroupHeight + 2 * L.ActionSpacing;
+        Zone(root, "ActionColumnZone", new Vector2(1, 0), new Vector2(1, 0), new Vector2(1, 0),
+            new Vector2(-L.Margin, L.ActionColumnBottom), new Vector2(L.ActionColumnWidth, colH), new Color(1f, 0f, 1f, 0.22f));
+
+        var info = NewUI("InfoBlockZone", root, Vector2.zero, Vector2.zero);
+        info.anchorMin = new Vector2(0, 0); info.anchorMax = new Vector2(1, 0); info.pivot = new Vector2(0, 0);
+        info.offsetMin = new Vector2(L.Margin, L.Margin);
+        info.offsetMax = new Vector2(-(L.Margin + L.ActionColumnWidth + L.Gutter), L.Margin + L.InfoHeight);
+        var ii = info.gameObject.AddComponent<Image>();
+        ii.color = new Color(1f, 0.9f, 0f, 0.2f); ii.raycastTarget = false;
+
+        root.gameObject.SetActive(false);
+        return root.gameObject;
+    }
+
+    static void Zone(RectTransform parent, string name, Vector2 aMin, Vector2 aMax, Vector2 pivot, Vector2 pos, Vector2 size, Color c)
+    {
+        var z = Place(NewUI(name, parent, Vector2.zero, Vector2.zero), aMin, aMax, pivot, pos, size);
+        var img = z.gameObject.AddComponent<Image>();
+        img.color = c; img.raycastTarget = false;
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    class Art
+    {
+        // Prompt (Google Fonts, SIL OFL): Thai + Latin, clear at phone sizes.
+        // Falls back to Unity's built-in font if the files are missing.
+        public readonly Font font = LoadFont("Prompt-Medium");
+        public readonly Font fontBold = LoadFont("Prompt-Bold");
+
+        static Font LoadFont(string name) =>
+            AssetDatabase.LoadAssetAtPath<Font>("Assets/Fonts/Prompt/" + name + ".ttf")
+            ?? Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        public readonly Sprite circle = UISpriteFactory.Circle;
+        public readonly Sprite heartOutline = UISpriteFactory.HeartOutline;
+        public readonly Sprite heartFilled = UISpriteFactory.HeartFilled;
+        public readonly Sprite comment = UISpriteFactory.CommentIcon;
+        public readonly Sprite share = UISpriteFactory.ShareIcon;
+        public readonly Sprite avatar = UISpriteFactory.AvatarRing;
+        public readonly Sprite scrim = UISpriteFactory.Scrim;
+        public readonly Sprite gridCell = UISpriteFactory.GridCell;
+        public readonly Sprite burst = UISpriteFactory.Burst;
+        public readonly Sprite camera = UISpriteFactory.CameraIcon;
+    }
+
+    static void Rounded(Image img, Art art, float radius)
+    {
+        img.sprite = art.circle;
+        img.type = Image.Type.Sliced;
+        img.pixelsPerUnitMultiplier = 31f / Mathf.Max(1f, radius);   // circle sprite border is 31 px
+    }
+
+    static Text MakeText(RectTransform rt, string text, int size, Color color, Font font, TextAnchor align)
+    {
+        var t = rt.gameObject.AddComponent<Text>();
+        t.font = font; t.fontSize = size; t.color = color; t.text = text;
+        t.alignment = align; t.raycastTarget = false; t.supportRichText = true;
+        t.horizontalOverflow = HorizontalWrapMode.Wrap;
+        t.verticalOverflow = VerticalWrapMode.Overflow;
+        t.lineSpacing = L.ThaiLineSpacing;
+        return t;
+    }
+
+    static void SoftShadow(GameObject go)
+    {
+        var s = go.AddComponent<Shadow>();
+        s.effectColor = new Color(0, 0, 0, 0.6f);
+        s.effectDistance = new Vector2(1.5f, -2f);
+        // A thin dark edge keeps white text readable on any part of the picture.
+        var o = go.AddComponent<Outline>();
+        o.effectColor = new Color(0, 0, 0, 0.35f);
+        o.effectDistance = new Vector2(1f, -1f);
+    }
+
+    static void Fixed(RectTransform rt, float w, float h)
+    {
+        var le = rt.gameObject.AddComponent<LayoutElement>();
+        le.minWidth = le.preferredWidth = w;
+        le.minHeight = le.preferredHeight = h;
+        le.flexibleWidth = le.flexibleHeight = 0;
+    }
+
+    static RectTransform Place(RectTransform rt, Vector2 aMin, Vector2 aMax, Vector2 pivot, Vector2 pos, Vector2 size)
+    {
+        rt.anchorMin = aMin; rt.anchorMax = aMax; rt.pivot = pivot;
+        rt.sizeDelta = size; rt.anchoredPosition = pos;
+        return rt;
+    }
+
+    static RectTransform Stretch(string name, Transform parent)
+    {
+        var rt = NewUI(name, parent, Vector2.zero, Vector2.zero);
+        rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
+        rt.offsetMin = rt.offsetMax = Vector2.zero;
+        return rt;
     }
 
     static RectTransform NewUI(string name, Transform parent, Vector2 pos, Vector2 size)
@@ -99,5 +1131,13 @@ public static class PhoneSceneBuilder
         rt.anchoredPosition = pos;
         rt.sizeDelta = size;
         return rt;
+    }
+
+    static void AddToBuildSettings(string path)
+    {
+        var scenes = EditorBuildSettings.scenes.ToList();
+        if (scenes.Any(s => s.path == path)) return;
+        scenes.Add(new EditorBuildSettingsScene(path, true));
+        EditorBuildSettings.scenes = scenes.ToArray();
     }
 }
