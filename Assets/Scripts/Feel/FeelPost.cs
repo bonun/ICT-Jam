@@ -27,6 +27,8 @@ public class FeelPost : MonoBehaviour
     public float baseVignette = 0.18f;
     [Tooltip("The Reels screens: glitch, static and CA only show inside these rects.")]
     public RectTransform[] screens = new RectTransform[0];
+    [Tooltip("Shrinks the mask inside each screen (canvas units), clear of the frame's edge.")]
+    public float maskInset = 10f;
 
     ChromaticAberration ca;
     ColorAdjustments color;
@@ -162,7 +164,9 @@ public class FeelPost : MonoBehaviour
             {
                 if (!s || n >= rects.Length) continue;
                 s.GetWorldCorners(corners);
-                Vector2 a = cam.WorldToViewportPoint(corners[0]), b = cam.WorldToViewportPoint(corners[2]);
+                // Inset so the phone frame's inner edge (drawn over the glass) never fringes.
+                Vector3 inset = new Vector3(maskInset, maskInset, 0f) * s.lossyScale.x;
+                Vector2 a = cam.WorldToViewportPoint(corners[0] + inset), b = cam.WorldToViewportPoint(corners[2] - inset);
                 rects[n++] = new Vector4(Mathf.Min(a.x, b.x), Mathf.Min(a.y, b.y), Mathf.Max(a.x, b.x), Mathf.Max(a.y, b.y));
             }
         glitchMaterial.SetVectorArray(RectsId, rects);

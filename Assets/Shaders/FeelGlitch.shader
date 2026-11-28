@@ -65,7 +65,7 @@ Shader "Hidden/Feel/Glitch"
                 float shift = Hash(float2(band, t)) - 0.5;
                 float on = step(0.55, Hash(float2(band * 1.7, t + 3.1)));   // only some rows tear
                 float off = shift * on * g * 0.06;                              // tears stay readable
-                float split = 0.004 * g + 0.012 * _CA * mask;
+                float split = 0.004 * g + 0.006 * _CA * mask;              // CA: ~11 px at 1.0 on 1080p
 
                 half4 c;
                 c.r = SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, uv + float2(off + split, 0)).r;

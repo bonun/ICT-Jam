@@ -47,7 +47,7 @@ public class DraggableItem : MonoBehaviour,
     Vector3 startWorld, grabOffset, lastPos;
     Vector2 velocity;
     bool dragging;
-    float lastGhost, lastIcon;
+    float lastGhost, lastIcon, lastSpeed;
     Vector3 lastTrail;
     PhoneScreen overPhone;
     DropTarget magnet;
@@ -143,8 +143,18 @@ public class DraggableItem : MonoBehaviour,
         {
             lastGhost = Time.unscaledTime;
             float unit = Mathf.Max(0.0001f, Layer.lossyScale.x);
-            if ((rect.position - lastTrail).magnitude / unit > 30f)
-                LineFx.Dash(Layer, lastTrail, rect.position, 16f, 0.25f);
+            Vector3 move = rect.position - lastTrail;
+            if (move.magnitude / unit > 30f)
+            {
+                LineFx.Dash(Layer, lastTrail, rect.position, 16f, 0.2f);
+                // Manga speed streaks trailing behind the item, along its motion.
+                if (Time.unscaledTime - lastSpeed > 0.12f)
+                {
+                    lastSpeed = Time.unscaledTime;
+                    float ang = Mathf.Atan2(move.y, move.x) * Mathf.Rad2Deg;
+                    LineFx.Speed(Layer, rect.position - move.normalized * 90f * rect.lossyScale.x, new Vector2(200f, 110f), ang, 0.17f);
+                }
+            }
             lastTrail = rect.position;
         }
         if (Time.unscaledTime - lastIcon > 0.4f)

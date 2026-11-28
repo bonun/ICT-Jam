@@ -28,6 +28,7 @@ public static class PhoneSceneBuilder
     public static void Build()
     {
         if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
+        phoneY = 0f;
         var scene = NewScene(out var canvas, new Vector2(1920, 1080));
         MakePhone(canvas, "PhoneLeft", -380, LeftLevels(), null);
         MakePhone(canvas, "PhoneRight", 380, RightLevels(), null);
@@ -42,10 +43,13 @@ public static class PhoneSceneBuilder
         AssetDatabase.Refresh();                      // pick up PNGs written by Tools/ArtGen
         HandArt.Reset();                              // re-read layout.json in case the art was regenerated
         var art = new Art();
-        // Canvas size and phone positions come from the art layout (1920 x 1080, phones at +-390).
+        // Canvas size and phone positions come from the art: the "Interface game" PNGs when present
+        // (canvas = their 1920 x 1080 frame), else the drawn hands' layout.json.
         // Screen Space - Camera canvas, so URP post-processing (CA, lens, bloom, glitch) reaches the UI.
-        var scene = NewScene(out var canvas, HandArt.L.canvas.Rect.size, cameraCanvas: true);
-        float px = HandArt.L.phoneX;
+        bool photo = InterfaceArt.Present;
+        var scene = NewScene(out var canvas, photo ? InterfaceArt.Canvas : HandArt.L.canvas.Rect.size, cameraCanvas: true);
+        float px = photo ? InterfaceArt.PhoneX : HandArt.L.phoneX;
+        phoneY = photo ? InterfaceArt.PhoneY : 0f;
         Camera.main.backgroundColor = L.Background;   // flat collage blue behind the halftone cut-outs
 
         // Game feel: volume profile, glitch pass and VFX material (created once, reused after).
@@ -67,11 +71,14 @@ public static class PhoneSceneBuilder
         post.volume = volume;
         post.glitchFeature = feel.glitchFeature;
         post.glitchMaterial = feel.glitchMaterial;
-        canvas.gameObject.AddComponent<PixelFx>().material = feel.pixelMaterial;
+        var lineFx = canvas.gameObject.AddComponent<LineFx>();
+        lineFx.sprites = LineFxSprites();
+        lineFx.font = art.fontBold;
         canvas.gameObject.AddComponent<FeelLab>();
         Camera.main.gameObject.AddComponent<Sfx>();      // on the AudioListener: its low-pass filters everything
 
         var overlays = new List<GameObject>();
+        var screens = new List<RectTransform>();
         foreach (var (name, x, side, levels) in new[]
                  {
                      ("PhoneLeft", -px, -1, LeftFeeds()),     // design: left = Brain Rot, Meme
@@ -86,7 +93,19 @@ public static class PhoneSceneBuilder
             grip.thumb = thumb;
             grip.rigs = new[] { (RectTransform)grip.transform, (RectTransform)thumb.transform.parent };
             overlays.Add(MakeGridOverlay(phone.Rect, art));
+            screens.Add(phone.Rect);
+            // Hard graphic shadows (no blur) on the drawn hand cut-outs; photo hands keep their
+            // own shading. The right rig is mirrored (scale x -1), so its offset flips.
+            if (!photo)
+            {
+                foreach (var img in grip.GetComponentsInChildren<Image>(true)) HardShadow(img, side);
+                foreach (var img in thumb.transform.parent.GetComponentsInChildren<Image>(true)) HardShadow(img, side);
+            }
         }
+
+        post.screens = screens.ToArray();
+        if (photo) MakeRoom(canvas);
+        else MakeBackgroundPattern(canvas);
 
         var grid = canvas.gameObject.AddComponent<GridOverlay>();
         grid.overlays = overlays.ToArray();
@@ -289,6 +308,75 @@ public static class PhoneSceneBuilder
         },
     };
 
+    // ------------------------------------------------------------------ art direction: depth + line VFX
+
+    // Hard drop shadow: #004E7C at 25 %, offset (+16, -16), no blur.
+    static readonly Color ShadowColor = new Color(0f, 0.306f, 0.486f, 0.25f);
+    static readonly Vector2 ShadowOffset = new Vector2(16f, -16f);
+    const string LineFxDir = "Assets/Art/FX/Line/";
+
+    static void HardShadow(Image img, int side)
+    {
+        if (!img || !img.sprite || img.GetComponent<Shadow>()) return;
+        var sh = img.gameObject.AddComponent<Shadow>();
+        sh.effectColor = ShadowColor;
+        sh.effectDistance = new Vector2(side < 0 ? ShadowOffset.x : -ShadowOffset.x, ShadowOffset.y);
+        sh.useGraphicAlpha = true;
+    }
+
+    /// <summary>Line-art boil frames from Tools/ArtGen/linefx.mjs, kind-major (kind * 3 + frame).</summary>
+    static Sprite[] LineFxSprites()
+    {
+        var kinds = (LineFx.Kind[])System.Enum.GetValues(typeof(LineFx.Kind));
+        var list = new Sprite[kinds.Length * LineFx.Frames];
+        int missing = 0;
+        foreach (var k in kinds)
+            for (int f = 0; f < LineFx.Frames; f++)
+            {
+                var sp = ArtSprite(LineFxDir + k + "_" + f + ".png");
+                if (!sp) missing++;
+                list[(int)k * LineFx.Frames + f] = sp;
+            }
+        if (missing > 0) Debug.LogWarning($"LineFx: {missing} frames missing in {LineFxDir} (run: node Tools/ArtGen/linefx.mjs assets)");
+        return list;
+    }
+
+    /// <summary>"Interface game" set: BgBedroom.png fills the canvas (= its 1920 x 1080 frame), behind everything.</summary>
+    static void MakeRoom(Transform canvas)
+    {
+        Camera.main.backgroundColor = Color.black;
+        var bg = Stretch("BgBedroom", canvas);
+        var bi = bg.gameObject.AddComponent<Image>();
+        bi.sprite = InterfaceArt.Get("BgBedroom");
+        bi.raycastTarget = false;
+        bg.SetAsFirstSibling();
+    }
+
+    /// <summary>Full-canvas halftone dots at 6 %, scrolling slowly (first child: behind everything).</summary>
+    static void MakeBackgroundPattern(Transform canvas)
+    {
+        const string path = LineFxDir + "Halftone.png";
+        var ti = AssetImporter.GetAtPath(path) as TextureImporter;
+        if (ti == null) { Debug.LogWarning("Background pattern missing: " + path); return; }
+        if (ti.wrapMode != TextureWrapMode.Repeat || ti.mipmapEnabled || ti.textureType != TextureImporterType.Default)
+        {
+            ti.textureType = TextureImporterType.Default;
+            ti.alphaIsTransparency = true;
+            ti.mipmapEnabled = false;
+            ti.wrapMode = TextureWrapMode.Repeat;
+            ti.textureCompression = TextureImporterCompression.Uncompressed;
+            ti.SaveAndReimport();
+        }
+        var bg = Stretch("BackgroundPattern", canvas);
+        bg.SetAsFirstSibling();
+        var raw = bg.gameObject.AddComponent<RawImage>();
+        raw.texture = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+        raw.color = new Color(1f, 1f, 1f, 0.06f);
+        raw.raycastTarget = false;
+        var scroll = bg.gameObject.AddComponent<ScrollingPattern>();
+        scroll.tile = 48f;
+    }
+
     // ------------------------------------------------------------------ scene and phone
 
     /// <param name="cameraCanvas">Screen Space - Camera (needed for post-processing on the UI);
@@ -324,7 +412,8 @@ public static class PhoneSceneBuilder
     /// <param name="art">null builds the plain prototype pages; otherwise feed pages with UI.</param>
     static PhoneScreen MakePhone(Transform canvas, string name, float x, Level[] levels, Art art)
     {
-        var body = NewUI(name, canvas, new Vector2(x, 0), art != null ? HandArt.PhoneSize : ScreenSize + new Vector2(40, 80));
+        var body = NewUI(name, canvas, new Vector2(x, phoneY),
+            art == null ? ScreenSize + new Vector2(40, 80) : InterfaceArt.Present ? InterfaceArt.BodySize : HandArt.PhoneSize);
         var bodyImg = body.gameObject.AddComponent<Image>();
         bodyImg.color = new Color(0.05f, 0.05f, 0.06f);
         if (art != null)
@@ -343,6 +432,7 @@ public static class PhoneSceneBuilder
 
         var content = NewUI("Content", screen, Vector2.zero, ScreenSize);
         phone.content = content;
+        phone.loop = true;                                   // infinite reel: A -> B -> C -> A ... both ways
 
         if (art != null) body.gameObject.AddComponent<PhoneShake>();     // "haptic" shake (visual only)
         CommentSheet sheet = art != null ? MakeCommentSheet(screen, phone, art) : null;
@@ -360,11 +450,24 @@ public static class PhoneSceneBuilder
 
         if (art != null)
         {
+            // Behind everything in the body: hard drop shadow of the phone. (A screen glow was tried and
+            // removed: it laid grey stripes over the black fingers behind the phone.)
+            bool photo = InterfaceArt.Present;
+            var box = photo ? new Rect(InterfaceArt.FrameCentre - InterfaceArt.FrameSize / 2, InterfaceArt.FrameSize) : HandArt.FrameBox;
+            if (!photo)                                 // Phone.png is used as delivered: no added shadow
+            {
+                var shadow = NewUI("HardShadow", body, box.center + ShadowOffset, box.size - new Vector2(28, 28));
+                var si = shadow.gameObject.AddComponent<Image>();
+                Rounded(si, art, 70);
+                si.color = ShadowColor;
+                si.raycastTarget = false;
+                shadow.SetAsFirstSibling();
+            }
+
             // Frame on top of the glass: rounds the screen corners and adds the sticker edge.
-            var box = HandArt.FrameBox;
             var frame = NewUI("Frame", body, box.center, box.size);
             var fi = frame.gameObject.AddComponent<Image>();
-            fi.sprite = HandArt.PhoneFrame;
+            fi.sprite = photo ? InterfaceArt.Get("Phone") : HandArt.PhoneFrame;
             fi.raycastTarget = false;
             return phone;
         }
@@ -671,7 +774,7 @@ public static class PhoneSceneBuilder
         var progress = canvas.gameObject.AddComponent<LevelProgress>();
 
         var pill = Place(NewUI("FeedsCounter", canvas, Vector2.zero, Vector2.zero),
-            new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -24), new Vector2(240, 44));
+            new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -24), new Vector2(206, 44));   // fits between the phones
         var pi = pill.gameObject.AddComponent<Image>();
         pi.color = new Color(0.06f, 0.06f, 0.07f); pi.raycastTarget = false;
         Rounded(pi, art, 22);
@@ -969,58 +1072,119 @@ public static class PhoneSceneBuilder
 
         public static void Reset() => layout = null;
 
-        static Sprite Load(string name)
-        {
-            string path = Dir + name + ".png";
-            var ti = AssetImporter.GetAtPath(path) as TextureImporter;
-            if (ti == null) { Debug.LogError("Missing " + path + ": run node Tools/ArtGen/hands.mjs assets"); return null; }
-            if (ti.textureType != TextureImporterType.Sprite || ti.mipmapEnabled ||
-                ti.textureCompression != TextureImporterCompression.Uncompressed || ti.maxTextureSize < 4096)
-            {
-                ti.textureType = TextureImporterType.Sprite;
-                ti.spriteImportMode = SpriteImportMode.Single;
-                ti.alphaIsTransparency = true;
-                ti.mipmapEnabled = false;
-                ti.textureCompression = TextureImporterCompression.Uncompressed;   // keeps halftone dots crisp
-                ti.maxTextureSize = 4096;
-                ti.SaveAndReimport();
-            }
-            return AssetDatabase.LoadAssetAtPath<Sprite>(path);
-        }
+        static Sprite Load(string name) => SpriteAt(Dir + name + ".png", "run node Tools/ArtGen/hands.mjs assets");
     }
 
-    // Hands are halftone cut-outs drawn for a LEFT hand around the phone centre.
-    // Each hand sits in a rig at the phone; the right hand's rig is mirrored (scale x = -1).
+    /// <summary>Loads a PNG as a Sprite. Only the import settings (.meta) change; the PNG file is never touched.</summary>
+    static Sprite SpriteAt(string path, string hint)
+    {
+        var ti = AssetImporter.GetAtPath(path) as TextureImporter;
+        if (ti == null) { Debug.LogError("Missing " + path + (hint != null ? ": " + hint : "")); return null; }
+        if (ti.textureType != TextureImporterType.Sprite || ti.mipmapEnabled ||
+            ti.textureCompression != TextureImporterCompression.Uncompressed || ti.maxTextureSize < 4096)
+        {
+            ti.textureType = TextureImporterType.Sprite;
+            ti.spriteImportMode = SpriteImportMode.Single;
+            ti.alphaIsTransparency = true;
+            ti.mipmapEnabled = false;
+            ti.textureCompression = TextureImporterCompression.Uncompressed;
+            ti.maxTextureSize = 4096;
+            ti.SaveAndReimport();
+        }
+        return AssetDatabase.LoadAssetAtPath<Sprite>(path);
+    }
+
+    /// <summary>
+    /// The "Interface game" art set, used EXACTLY as delivered (Assets/Art/Interface: unedited PNGs,
+    /// no crops, no generated art). Every image is drawn whole, where it sits in the designer's
+    /// Example.png (a 1920 x 1080 frame):
+    ///   BgBedroom 1920x1080 at (0,0) | Hand/Finger_left* 960x1080 at (0,0) | *_right at (960,0)
+    ///   Phone.png 580x1090 at (277,-5) and (1068,-5)
+    /// Phone.png's transparent screen is 494 x 1003 px and the game's screen is 508 x 1032 units, so
+    /// the frame is drawn at K = 1032/1003 and the canvas IS the frame. Each side uses its own PNGs.
+    /// </summary>
+    static class InterfaceArt
+    {
+        const string Dir = "Assets/Art/Interface/";
+        public static bool Present => AssetImporter.GetAtPath(Dir + "Phone.png") != null;
+
+        public const float K = 1032f / 1003f;
+        const float Cx = 564.5f, Cy = 527.5f;                  // left screen centre in the frame (px)
+        public static Vector2 Canvas => new Vector2(1920f, 1080f) * K;
+        public static float PhoneX => (960f - Cx) * K;
+        public static float PhoneY => (540f - Cy) * K;         // the screens sit 12.5 px above the frame centre
+
+        /// <summary>Frame px -> LEFT-phone-local units (y up). The right rig is mirrored, so the same numbers serve it.</summary>
+        static Vector2 Local(float px, float py) => new Vector2((px - Cx) * K, (Cy - py) * K);
+
+        public static Vector2 HalfSize => new Vector2(960f, 1080f) * K;   // hand and thumb PNGs
+        public static Vector2 HandCentre => Local(480f, 540f);
+
+        // Thumb base joint and fingertips, read off Finger_left1/2.png (px in the 960x1080 image).
+        static readonly Vector2 Joint = new Vector2(175f, 735f);
+        public static Vector2 ThumbPivot => Local(Joint.x, Joint.y);
+        public static Vector2 ThumbPivotNorm => new Vector2(Joint.x / 960f, 1f - Joint.y / 1080f);
+        public static Vector2 TipRest => new Vector2(300f - Joint.x, Joint.y - 304f) * K;
+        public static Vector2 TipPress => new Vector2(396f - Joint.x, Joint.y - 364f) * K;
+        public static float ThumbLength => TipRest.magnitude;
+
+        // Phone.png relative to its own screen centre (same for both phones: neither is mirrored).
+        public static Vector2 FrameCentre => new Vector2((277f + 290f) - Cx, Cy - (-5f + 545f)) * K;
+        public static Vector2 FrameSize => new Vector2(580f, 1090f) * K;
+        public static Vector2 BodySize => new Vector2(551f, 1086f) * K;   // Phone.png's opaque bounds
+
+        public static Sprite Get(string name) => SpriteAt(Dir + name + ".png", null);
+        public static Sprite Hand(int side) => Get(side < 0 ? "Hand_left" : "Hand_right");
+        public static Sprite Thumb(int side, bool pressed) => Get((side < 0 ? "Finger_left" : "Finger_right") + (pressed ? "2" : "1"));
+    }
+
+    // Hands sit in a rig at the phone; the right hand's rig is mirrored (scale x = -1), so one set of
+    // positions and thumb angles serves both. Photo art: the right side shows its OWN PNGs, flipped
+    // back once inside the mirrored rig (net: drawn exactly as authored).
+    static float phoneY;                                         // InterfaceArt.PhoneY, or 0 for the drawn set
+
     static RectTransform HandRig(Transform canvas, string name, float x, int side)
     {
-        var rig = NewUI(name, canvas, new Vector2(x, 0), Vector2.zero);
+        var rig = NewUI(name, canvas, new Vector2(x, phoneY), Vector2.zero);
         rig.localScale = new Vector3(side < 0 ? 1 : -1, 1, 1);
         return rig;
     }
 
-    // Wrist, palm and four fingers: behind the phone (side -1 = left hand, +1 = right hand).
-    // Each finger is its own image pivoting at its base joint, animated by HandGrip.
+    // Wrist, palm and fingers: behind the phone (side -1 = left hand, +1 = right hand).
     static HandGrip MakeHandBack(Transform canvas, string name, float x, int side, PhoneScreen phone)
     {
         var rig = HandRig(canvas, name, x, side);
-        var box = HandArt.HandBackBox;
-        var hand = NewUI("Hand", rig, box.center, box.size);
-        var img = hand.gameObject.AddComponent<Image>();
-        img.sprite = HandArt.HandBack;           // replace with final hand art at the same size
-        img.raycastTarget = false;
-
         var fingers = new List<RectTransform>();
-        for (int i = 0; i < HandArt.L.fingers.Length; i++)
+        if (InterfaceArt.Present)
         {
-            var f = HandArt.L.fingers[i];
-            var fb = f.box.Rect;
-            var finger = NewUI("Finger" + i, rig, Vector2.zero, fb.size);
-            finger.pivot = new Vector2((f.pivot.x - fb.x) / fb.width, (f.pivot.y - fb.y) / fb.height);
-            finger.anchoredPosition = f.pivot.V;
-            var fi = finger.gameObject.AddComponent<Image>();
-            fi.sprite = HandArt.FingerSprite(i);
-            fi.raycastTarget = false;
-            fingers.Add(finger);
+            // One whole PNG per hand (palm + fingers), drawn as is.
+            var hand = NewUI("Hand", rig, InterfaceArt.HandCentre, InterfaceArt.HalfSize);
+            if (side > 0) hand.localScale = new Vector3(-1, 1, 1);
+            var img = hand.gameObject.AddComponent<Image>();
+            img.sprite = InterfaceArt.Hand(side);
+            img.raycastTarget = false;
+        }
+        else
+        {
+            var box = HandArt.HandBackBox;
+            var hand = NewUI("Hand", rig, box.center, box.size);
+            var img = hand.gameObject.AddComponent<Image>();
+            img.sprite = HandArt.HandBack;
+            img.raycastTarget = false;
+
+            // Drawn set: each finger is its own image pivoting at its base joint, animated by HandGrip.
+            for (int i = 0; i < HandArt.L.fingers.Length; i++)
+            {
+                var f = HandArt.L.fingers[i];
+                var fb = f.box.Rect;
+                var finger = NewUI("Finger" + i, rig, Vector2.zero, fb.size);
+                finger.pivot = new Vector2((f.pivot.x - fb.x) / fb.width, (f.pivot.y - fb.y) / fb.height);
+                finger.anchoredPosition = f.pivot.V;
+                var fi = finger.gameObject.AddComponent<Image>();
+                fi.sprite = HandArt.FingerSprite(i);
+                fi.raycastTarget = false;
+                fingers.Add(finger);
+            }
         }
 
         var grip = rig.gameObject.AddComponent<HandGrip>();
@@ -1030,23 +1194,59 @@ public static class PhoneSceneBuilder
     }
 
     // Thumb: in front of the phone, pivoting at its base joint on the phone's edge.
-    // It rests beside the screen and only swings onto it while the feed is swiped.
     static ThumbSwipe MakeThumb(Transform canvas, string name, float x, int side, PhoneScreen phone)
     {
         var rig = HandRig(canvas, name, x, side);
-        var box = HandArt.ThumbBox;
-        var thumb = NewUI("Thumb", rig, Vector2.zero, box.size);
-        thumb.pivot = new Vector2(-box.x / box.width, -box.y / box.height);   // base joint
-        thumb.anchoredPosition = HandArt.ThumbPivot;
-        var img = thumb.gameObject.AddComponent<Image>();
-        img.sprite = HandArt.Thumb;
-        img.raycastTarget = false;
+        RectTransform thumb;
+        Image img;
+        if (InterfaceArt.Present)
+        {
+            // The whole 960x1080 PNG, pivoting at the thumb's base joint. The right side shows
+            // Finger_right* flipped back inside the mirrored rig, so its joint is mirrored in the image.
+            thumb = NewUI("Thumb", rig, Vector2.zero, InterfaceArt.HalfSize);
+            var pv = InterfaceArt.ThumbPivotNorm;
+            thumb.pivot = side < 0 ? pv : new Vector2(1f - pv.x, pv.y);
+            thumb.anchoredPosition = InterfaceArt.ThumbPivot;
+            img = thumb.gameObject.AddComponent<Image>();
+            img.sprite = InterfaceArt.Thumb(side, false);
+            img.raycastTarget = false;
+        }
+        else
+        {
+            var box = HandArt.ThumbBox;
+            thumb = NewUI("Thumb", rig, Vector2.zero, box.size);
+            thumb.pivot = new Vector2(-box.x / box.width, -box.y / box.height);   // base joint
+            thumb.anchoredPosition = HandArt.ThumbPivot;
+            img = thumb.gameObject.AddComponent<Image>();
+            img.sprite = HandArt.Thumb;
+            img.raycastTarget = false;
+        }
 
         var swipe = thumb.gameObject.AddComponent<ThumbSwipe>();
         swipe.phone = phone;
         swipe.rippleSprite = UISpriteFactory.Circle;
-        swipe.tipDistance = HandArt.L.thumbLength;
+        if (InterfaceArt.Present)
+        {
+            // Like the reference GIF: two drawn poses (resting on the frame / bent onto the glass);
+            // rotation only adds a small follow of the swipe.
+            swipe.image = img;
+            swipe.restSprite = img.sprite;
+            swipe.pressSprite = InterfaceArt.Thumb(side, true);
+            swipe.mirrorImage = side > 0;
+            swipe.tipRest = InterfaceArt.TipRest;
+            swipe.tipPress = InterfaceArt.TipPress;
+            swipe.tipDistance = InterfaceArt.ThumbLength;
+            swipe.restAngle = 0f;
+            swipe.touchAngle = -4f;
+            swipe.upAngle = 6f;
+            swipe.downAngle = -16f;
+            swipe.degPerUnit = 0.03f;
+            swipe.curl = 0.06f;
+            swipe.flickAngle = 6f;
+        }
+        else swipe.tipDistance = HandArt.L.thumbLength;
         thumb.localRotation = Quaternion.Euler(0, 0, swipe.restAngle);
+        if (swipe.mirrorImage) thumb.localScale = new Vector3(-1, 1, 1);
         return swipe;
     }
 

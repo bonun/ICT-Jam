@@ -74,7 +74,7 @@ public class LevelProgress : MonoBehaviour
         {
             var pos = clearBanner.position + (Vector3)(Random.insideUnitCircle * 420f) * space.lossyScale.x;
             for (int c = 0; c < 10; c++) LineFx.Throw(space, pos, c % 2 == 0 ? LineFx.Kind.Star : LineFx.Kind.Spark, Random.insideUnitCircle.normalized * Random.Range(300f, 640f) + Vector2.up * 300f, Random.Range(36f, 56f), 0.7f, null, true);
-            LineFx.Fireworks(space, pos, 220f, 0.4f, null, true);
+            LineFx.Zap(space, pos, 260f, 0.4f, null, true);
             Sfx.Play("pop", 1f + 0.08f * i, 0.6f);
         });
 

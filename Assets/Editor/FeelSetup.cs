@@ -7,10 +7,10 @@ using UnityEngine.Rendering.Universal;
 /// <summary>
 /// Creates (or reuses) everything the game-feel post-processing needs. Safe to run any number
 /// of times: assets and the renderer feature are looked up first and only created if missing.
-///   - Assets/Settings/FeelVolume.asset   Volume profile: CA, Color Adjustments, Vignette,
-///                                        Lens Distortion, Bloom (threshold 1.2: only HDR VFX glow)
+///   - Assets/Settings/FeelVolume.asset   Volume profile: Color Adjustments, Vignette 0.18, Film Grain
+///                                        0.04, Bloom (threshold 1.1, intensity 0.4), Lens Distortion
+///                                        (unused). CA is off: it runs masked in the glitch pass.
 ///   - Assets/Settings/FeelGlitch.mat     material for the full-screen glitch pass
-///   - Assets/Art/FX/UIPixelVFX.mat       base material for PixelFx shapes
 ///   - "FeelGlitch" Full Screen Pass Renderer Feature on Assets/Settings/Renderer2D.asset
 ///     (Fetch Color Buffer, before post-processing, off until FeelPost turns it on)
 /// </summary>
@@ -18,14 +18,13 @@ public static class FeelSetup
 {
     const string ProfilePath = "Assets/Settings/FeelVolume.asset";
     const string GlitchMatPath = "Assets/Settings/FeelGlitch.mat";
-    const string PixelMatPath = "Assets/Art/FX/UIPixelVFX.mat";
     const string RendererPath = "Assets/Settings/Renderer2D.asset";
     const string FeatureName = "FeelGlitch";
 
     public struct Result
     {
         public VolumeProfile profile;
-        public Material glitchMaterial, pixelMaterial;
+        public Material glitchMaterial;
         public ScriptableRendererFeature glitchFeature;
     }
 
@@ -33,7 +32,7 @@ public static class FeelSetup
     public static void SetUpMenu()
     {
         var r = Ensure();
-        Debug.Log($"Game feel set up: profile={r.profile != null}, glitch feature={r.glitchFeature != null}, pixel material={r.pixelMaterial != null}");
+        Debug.Log($"Game feel set up: profile={r.profile != null}, glitch feature={r.glitchFeature != null}");
     }
 
     public static Result Ensure()
@@ -42,7 +41,6 @@ public static class FeelSetup
         {
             profile = EnsureProfile(),
             glitchMaterial = EnsureMaterial(GlitchMatPath, "Hidden/Feel/Glitch"),
-            pixelMaterial = EnsureMaterial(PixelMatPath, "UI/Feel/PixelVFX"),
         };
         r.glitchFeature = EnsureFeature(r.glitchMaterial);
         AssetDatabase.SaveAssets();
@@ -61,8 +59,8 @@ public static class FeelSetup
         }
 
         var bloom = Get<Bloom>(profile);
-        bloom.threshold.value = 1.2f;             // plain UI never exceeds 1.0: text and white posts never bloom
-        bloom.intensity.value = 0.9f;
+        bloom.threshold.value = 1.1f;             // plain UI never exceeds 1.0: text and white posts never bloom
+        bloom.intensity.value = 0.4f;
         bloom.scatter.value = 0.6f;
 
         var vignette = Get<Vignette>(profile);
@@ -71,6 +69,12 @@ public static class FeelSetup
 
         var ca = Get<ChromaticAberration>(profile);
         ca.intensity.value = 0f;
+        ca.active = false;                        // CA lives in the screen-masked glitch pass now
+
+        var grain = Get<FilmGrain>(profile);      // always-on paper grain
+        grain.type.value = FilmGrainLookup.Thin1;
+        grain.intensity.value = 0.04f;
+        grain.response.value = 0.8f;
 
         var color = Get<ColorAdjustments>(profile);
         color.contrast.value = 0f; color.postExposure.value = 0f; color.saturation.value = 0f;

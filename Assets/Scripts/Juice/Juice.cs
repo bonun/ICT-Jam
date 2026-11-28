@@ -53,6 +53,8 @@ public class Juice : MonoBehaviour
     public float slowMoHold = 0.35f;
     [Tooltip("Finale impact frame: 2 frames of inverted two-tone (FeelGlitch _Invert).")]
     public float impactFrameTime = 0.034f;
+    [Tooltip("Correct drop: the screen-only black impact panel with white focus lines (2 steps on twos).")]
+    public float impactPanelTime = 0.07f;
     [Tooltip("Glitch on the finale solve (the impact frame already sells it).")]
     public float finaleGlitch = 0.2f;
 
@@ -152,11 +154,20 @@ public class Juice : MonoBehaviour
         }
         Shake(phone, 0.3f);
         CameraPunch(s.cameraPunch);
-        LineFx.FocusLines(space, spot.position, Mathf.Max(420f, w * 3.2f), 0.3f);
-        LineFx.Fireworks(space, spot.position, Mathf.Max(260f, w * 2.2f), 0.4f, s.hotColor);
-        LineFx.Circle(space, spot.position, w * 1.4f, 0.14f, false);
-        LineFx.Stamp(space, spot.position + Vector3.up * w * 0.75f * spot.lossyScale.y, Pick(s.correctWords), 210f, 0.6f,
-                     s.hotColor);
+        // Anime hit timeline (all unscaled, same frame as the hitstop and the sound):
+        //   0     : impact panel on this screen only (black + white concentration lines, 2 steps)
+        //   +0.07 : flash star on the spot, zigzag spikes, focus lines closing in, the word bubble
+        Vector3 at = spot.position;
+        if (phone) LineFx.ScreenImpact(phone.Rect, at, s.impactPanelTime);
+        Tween.Delay(s, s.reduceFlash || !phone ? 0f : s.impactPanelTime, () =>
+        {
+            if (!space) return;
+            LineFx.FocusLines(space, at, space.rect.size.magnitude * 1.1f, 0.33f);
+            LineFx.Zap(space, at, Mathf.Max(240f, w * 2f), 0.33f);
+            LineFx.Flash(space, at, Mathf.Max(110f, w * 0.9f), 0.17f);
+            LineFx.Stamp(space, at + Vector3.up * w * 0.8f * spot.lossyScale.y, Pick(s.correctWords), 220f, 0.6f,
+                         LineFx.StampStyle.Bubble, s.hotColor);
+        }, true);
         FeelPost.Spike(FeelPost.Ch.CA, 0.5f, 0.15f);                                             // screens only
         Sfx.Play("pop", 1f);
     }
@@ -183,7 +194,8 @@ public class Juice : MonoBehaviour
         LineFx.Icon(top, at + new Vector3(55f, 55f, 0f) * u, kind, 70f, 0.32f,
                     kind == LineFx.Kind.Anger || kind == LineFx.Kind.Cross ? s.wrongColor : Color.white);
         LineFx.Pop(top, at + new Vector3(-10f, 20f, 0f) * u, LineFx.Kind.Scribble, 110f, 0.3f, null, Random.Range(-10f, 10f), true);
-        LineFx.Stamp(top, at + new Vector3(0f, -85f, 0f) * u, Pick(s.wrongWords), 170f, 0.35f, Color.white, s.wrongColor);
+        LineFx.Stamp(top, at + new Vector3(0f, -85f, 0f) * u, Pick(s.wrongWords), 200f, 0.4f, LineFx.StampStyle.Slash,
+                     null, s.wrongColor, Random.Range(-14f, -6f));
         Sfx.Play("buzz", 1f, 0.7f);
     }
 
@@ -194,8 +206,9 @@ public class Juice : MonoBehaviour
         var s = Instance;
         var phone = spot.GetComponentInParent<PhoneScreen>();
         var space = Space(spot, phone);
-        LineFx.Fireworks(space, spot.position, Mathf.Max(380f, spot.rect.width * 3f), 0.55f, s.hotColor);
-        LineFx.Fireworks(space, spot.position, Mathf.Max(260f, spot.rect.width * 2f), 0.45f, Color.white);
+        // Converging ink brush strokes + a second, bigger ring of spikes over the Medium hit.
+        LineFx.Brush(space, spot.position, space.rect.size.magnitude * 1.2f, 0.45f);
+        LineFx.Zap(space, spot.position, Mathf.Max(360f, spot.rect.width * 2.8f), 0.5f, s.hotColor);
         for (int i = 0; i < 8; i++)
             LineFx.Throw(space, spot.position, i % 2 == 0 ? LineFx.Kind.Star : LineFx.Kind.Spark,
                          Random.insideUnitCircle.normalized * Random.Range(250f, 520f) + Vector2.up * 220f,
@@ -218,7 +231,10 @@ public class Juice : MonoBehaviour
         }
         var top = DragLayer.Instance ? DragLayer.Instance.Rect : space;
         Tween.Delay(s, s.impactFrameTime + 0.01f, () =>
-            LineFx.Stamp(top, top.position, s.finaleWord, 520f, 1.1f, Color.white, null, -8f), true);
+        {
+            LineFx.Brush(top, top.position, top.rect.size.magnitude, 0.6f, true);
+            LineFx.Stamp(top, top.position, s.finaleWord, 640f, 1.1f, LineFx.StampStyle.Slash, null, null, -8f);
+        }, true);
         FeelTime.Hitstop(0.1f);
         Tween.Delay(s, 0.1f, () =>
         {

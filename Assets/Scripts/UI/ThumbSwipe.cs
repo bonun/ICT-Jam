@@ -115,9 +115,11 @@ public class ThumbSwipe : MonoBehaviour
             if (idle >= hintInterval)
             {
                 idle = 0;
-                // Show "scroll up" on the first post, "scroll down" on the last, else alternate.
+                // Looping reel: no ends, so just alternate. Otherwise "scroll up" on the first
+                // post, "scroll down" on the last.
                 int last = phone.PageCount - 1;
-                hintDir = phone.CurrentIndex <= 0 ? +1 : phone.CurrentIndex >= last ? -1 : -hintDir;
+                hintDir = phone.loop ? -hintDir
+                        : phone.CurrentIndex <= 0 ? +1 : phone.CurrentIndex >= last ? -1 : -hintDir;
                 anim = StartCoroutine(GestureRoutine(hintDir, true));
             }
         }
@@ -125,7 +127,8 @@ public class ThumbSwipe : MonoBehaviour
 
     void OnPageChanged(int page)
     {
-        int dir = page > lastPage ? +1 : -1;                // + = swipe up (next post)
+        // + = swipe up (next post). The reel knows the real direction, also when it wraps (C -> A).
+        int dir = phone && phone.LastStep != 0 ? phone.LastStep : page > lastPage ? +1 : -1;
         lastPage = page;
         StopAnim();
         anim = StartCoroutine(FlickRoutine(dir));
@@ -195,9 +198,36 @@ public class ThumbSwipe : MonoBehaviour
         float curled = Mathf.Clamp01((touchAngle - angle) / Mathf.Max(1f, touchAngle - downAngle));
         float length = 1f - curl * curled;
         // Pressing flattens the pad a little.
-        rt.localScale = new Vector3(1f + 0.05f * press, length * (1f - 0.03f * press), 1f);
+        rt.localScale = new Vector3((mirrorImage ? -1f : 1f) * (1f + 0.05f * press), length * (1f - 0.03f * press), 1f);
         rt.localRotation = Quaternion.Euler(0, 0, angle);
+        // Photo art: two drawn poses instead of bending one image. Held thumb -> bent onto the glass.
+        if (pressSprite && image)
+        {
+            var want = Pressed ? pressSprite : restSprite;
+            if (image.sprite != want) image.sprite = want;
+        }
         Streak();
+    }
+
+    [Header("Pose sprites (photo art)")]
+    [Tooltip("Optional: thumb drawn resting beside the screen. With pressSprite set, the thumb swaps poses.")]
+    public Sprite restSprite;
+    [Tooltip("Optional: thumb drawn bent onto the glass, shown while pressing.")]
+    public Sprite pressSprite;
+    public Image image;
+    [Tooltip("Fingertip relative to the base joint, per pose (thumb-local units). Zero = straight up, tipDistance long.")]
+    public Vector2 tipRest, tipPress;
+    [Tooltip("The image is flipped back inside the mirrored right-hand rig (art drawn per side). " +
+             "Tips stay in left-hand geometry; this flag maps them into the flipped image.")]
+    public bool mirrorImage;
+
+    bool Pressed => press > 0.5f;
+
+    /// <summary>Fingertip in thumb-local units for the current pose.</summary>
+    Vector2 TipLocal(bool pressed)
+    {
+        var t = pressed && pressSprite ? tipPress : tipRest;
+        return t == Vector2.zero ? new Vector2(0f, tipDistance) : t;
     }
 
     // ---- Swipe streak (the game's "slash") ----
@@ -213,7 +243,9 @@ public class ThumbSwipe : MonoBehaviour
     void Streak()
     {
         if (!streak || !phone) return;
-        Vector3 tip = rt.TransformPoint(new Vector3(0f, tipDistance * 0.95f, 0f));
+        Vector2 tl = TipLocal(Pressed) * 0.95f;
+        if (mirrorImage) tl.x = -tl.x;                       // into the flipped image's own space
+        Vector3 tip = rt.TransformPoint(tl);
         // On the glass = pressing, and the tip inside the screen rect (tested in the screen's
         // own space: no camera/screen-pixel conversion that can disagree with the canvas mode).
         Vector2 local = phone.Rect.InverseTransformPoint(tip);
@@ -234,7 +266,7 @@ public class ThumbSwipe : MonoBehaviour
         // Tip position in the parent's space for the pose the thumb is heading to.
         float a = Mathf.Clamp(touchAngle + (phone ? phone.DragOffset * degPerUnit : 0), downAngle, upAngle);
         if (anim != null) a = angle;
-        Vector2 tip = rt.anchoredPosition + (Vector2)(Quaternion.Euler(0, 0, a) * new Vector3(0, tipDistance, 0));
+        Vector2 tip = rt.anchoredPosition + (Vector2)(Quaternion.Euler(0, 0, a) * (Vector3)TipLocal(true));
 
         var go = new GameObject("TouchRipple", typeof(RectTransform));
         var r = (RectTransform)go.transform;

@@ -1,34 +1,31 @@
 fileFormatVersion: 2
-guid: 063fe6c58bd7c044f8b40dac15718e28
+guid: 1cbe46c7db8e90d4985b26fbd6b16e4f
 TextureImporter:
   internalIDToNameTable:
   - first:
-      213: 58254294082667677
-    second: Fireworks_2_0
+      213: -2989312710686387315
+    second: Speed_0_0
   - first:
-      213: 5268888429175859039
-    second: Fireworks_2_1
+      213: 4029308953350785895
+    second: Speed_0_1
   - first:
-      213: -8191298808620562461
-    second: Fireworks_2_2
+      213: 9129445732768258996
+    second: Speed_0_2
   - first:
-      213: 7175532672824954913
-    second: Fireworks_2_3
+      213: -7833646146274054084
+    second: Speed_0_3
   - first:
-      213: 722497923818475698
-    second: Fireworks_2_4
+      213: -6886628163224629381
+    second: Speed_0_4
   - first:
-      213: -3688437433284978560
-    second: Fireworks_2_5
+      213: 6843990693489667486
+    second: Speed_0_5
   - first:
-      213: -6900585831478369012
-    second: Fireworks_2_6
+      213: -7506417280188512354
+    second: Speed_0_6
   - first:
-      213: 6548314824686675509
-    second: Fireworks_2_7
-  - first:
-      213: -1883324127778896626
-    second: Fireworks_2_8
+      213: -3337459561995138663
+    second: Speed_0_7
   externalObjects: {}
   serializedVersion: 13
   mipmaps:
@@ -70,7 +67,7 @@ TextureImporter:
   nPOTScale: 0
   lightmap: 0
   compressionQuality: 50
-  spriteMode: 2
+  spriteMode: 1
   spriteExtrude: 1
   spriteMeshType: 1
   alignment: 0
@@ -101,7 +98,7 @@ TextureImporter:
     maxTextureSize: 2048
     resizeAlgorithm: 0
     textureFormat: -1
-    textureCompression: 1
+    textureCompression: 0
     compressionQuality: 50
     crunchedCompression: 0
     allowsAlphaSplitting: 0
@@ -139,13 +136,13 @@ TextureImporter:
     serializedVersion: 2
     sprites:
     - serializedVersion: 2
-      name: Fireworks_2_0
+      name: Speed_0_0
       rect:
         serializedVersion: 2
-        x: 15
-        y: 140
-        width: 89
-        height: 66
+        x: 8
+        y: 182
+        width: 234
+        height: 29
       alignment: 0
       pivot: {x: 0, y: 0}
       border: {x: 0, y: 0, z: 0, w: 0}
@@ -154,20 +151,20 @@ TextureImporter:
       physicsShape: []
       tessellationDetail: -1
       bones: []
-      spriteID: d944079c8f5fec000800000000000000
-      internalID: 58254294082667677
+      spriteID: d835afc7de3d386d0800000000000000
+      internalID: -2989312710686387315
       vertices: []
       indices: 
       edges: []
       weights: []
     - serializedVersion: 2
-      name: Fireworks_2_1
+      name: Speed_0_1
       rect:
         serializedVersion: 2
-        x: 60
-        y: 157
-        width: 56
-        height: 83
+        x: 5
+        y: 169
+        width: 227
+        height: 12
       alignment: 0
       pivot: {x: 0, y: 0}
       border: {x: 0, y: 0, z: 0, w: 0}
@@ -176,20 +173,20 @@ TextureImporter:
       physicsShape: []
       tessellationDetail: -1
       bones: []
-      spriteID: f57613e4c1ade1940800000000000000
-      internalID: 5268888429175859039
+      spriteID: 76b46c6152bfae730800000000000000
+      internalID: 4029308953350785895
       vertices: []
       indices: 
       edges: []
       weights: []
     - serializedVersion: 2
-      name: Fireworks_2_2
+      name: Speed_0_2
       rect:
         serializedVersion: 2
-        x: 119
-        y: 156
-        width: 63
-        height: 96
+        x: 32
+        y: 141
+        width: 208
+        height: 28
       alignment: 0
       pivot: {x: 0, y: 0}
       border: {x: 0, y: 0, z: 0, w: 0}
@@ -198,20 +195,20 @@ TextureImporter:
       physicsShape: []
       tessellationDetail: -1
       bones: []
-      spriteID: 3e747170229a25e80800000000000000
-      internalID: -8191298808620562461
+      spriteID: 4bb9bd9268e42be70800000000000000
+      internalID: 9129445732768258996
       vertices: []
       indices: 
       edges: []
       weights: []
     - serializedVersion: 2
-      name: Fireworks_2_3
+      name: Speed_0_3
       rect:
         serializedVersion: 2
-        x: 153
-        y: 139
-        width: 73
-        height: 48
+        x: 13
+        y: 117
+        width: 230
+        height: 22
       alignment: 0
       pivot: {x: 0, y: 0}
       border: {x: 0, y: 0, z: 0, w: 0}
@@ -220,20 +217,20 @@ TextureImporter:
       physicsShape: []
       tessellationDetail: -1
       bones: []
-      spriteID: 120d0f5c2fc949360800000000000000
-      internalID: 7175532672824954913
+      spriteID: c303a3b955c494390800000000000000
+      internalID: -7833646146274054084
       vertices: []
       indices: 
       edges: []
       weights: []
     - serializedVersion: 2
-      name: Fireworks_2_4
+      name: Speed_0_4
       rect:
         serializedVersion: 2
-        x: 0
-        y: 66
-        width: 104
-        height: 69
+        x: 3
+        y: 96
+        width: 233
+        height: 20
       alignment: 0
       pivot: {x: 0, y: 0}
       border: {x: 0, y: 0, z: 0, w: 0}
@@ -242,20 +239,20 @@ TextureImporter:
       physicsShape: []
       tessellationDetail: -1
       bones: []
-      spriteID: 2b05824a804d60a00800000000000000
-      internalID: 722497923818475698
+      spriteID: b7f8bc62c28cd60a0800000000000000
+      internalID: -6886628163224629381
       vertices: []
       indices: 
       edges: []
       weights: []
     - serializedVersion: 2
-      name: Fireworks_2_5
+      name: Speed_0_5
       rect:
         serializedVersion: 2
-        x: 153
-        y: 49
-        width: 87
-        height: 65
+        x: 21
+        y: 84
+        width: 213
+        height: 12
       alignment: 0
       pivot: {x: 0, y: 0}
       border: {x: 0, y: 0, z: 0, w: 0}
@@ -264,20 +261,20 @@ TextureImporter:
       physicsShape: []
       tessellationDetail: -1
       bones: []
-      spriteID: 0889bc452b900dcc0800000000000000
-      internalID: -3688437433284978560
+      spriteID: e9de783564dbafe50800000000000000
+      internalID: 6843990693489667486
       vertices: []
       indices: 
       edges: []
       weights: []
     - serializedVersion: 2
-      name: Fireworks_2_6
+      name: Speed_0_6
       rect:
         serializedVersion: 2
-        x: 160
-        y: 111
-        width: 96
-        height: 23
+        x: 10
+        y: 55
+        width: 243
+        height: 29
       alignment: 0
       pivot: {x: 0, y: 0}
       border: {x: 0, y: 0, z: 0, w: 0}
@@ -286,20 +283,20 @@ TextureImporter:
       physicsShape: []
       tessellationDetail: -1
       bones: []
-      spriteID: c0563a44fb13c30a0800000000000000
-      internalID: -6900585831478369012
+      spriteID: e97828e1149d3d790800000000000000
+      internalID: -7506417280188512354
       vertices: []
       indices: 
       edges: []
       weights: []
     - serializedVersion: 2
-      name: Fireworks_2_7
+      name: Speed_0_7
       rect:
         serializedVersion: 2
-        x: 70
-        y: 0
-        width: 63
-        height: 102
+        x: 54
+        y: 42
+        width: 194
+        height: 12
       alignment: 0
       pivot: {x: 0, y: 0}
       border: {x: 0, y: 0, z: 0, w: 0}
@@ -308,30 +305,8 @@ TextureImporter:
       physicsShape: []
       tessellationDetail: -1
       bones: []
-      spriteID: 536afda73a940ea50800000000000000
-      internalID: 6548314824686675509
-      vertices: []
-      indices: 
-      edges: []
-      weights: []
-    - serializedVersion: 2
-      name: Fireworks_2_8
-      rect:
-        serializedVersion: 2
-        x: 136
-        y: 23
-        width: 61
-        height: 84
-      alignment: 0
-      pivot: {x: 0, y: 0}
-      border: {x: 0, y: 0, z: 0, w: 0}
-      customData: 
-      outline: []
-      physicsShape: []
-      tessellationDetail: -1
-      bones: []
-      spriteID: e0501de1fa61dd5e0800000000000000
-      internalID: -1883324127778896626
+      spriteID: 9998c030636fea1d0800000000000000
+      internalID: -3337459561995138663
       vertices: []
       indices: 
       edges: []
@@ -340,7 +315,7 @@ TextureImporter:
     customData: 
     physicsShape: []
     bones: []
-    spriteID: 
+    spriteID: 5e97eb03825dee720800000000000000
     internalID: 0
     vertices: []
     indices: 
@@ -350,15 +325,14 @@ TextureImporter:
     spriteCustomMetadata:
       entries: []
     nameFileIdTable:
-      Fireworks_2_0: 58254294082667677
-      Fireworks_2_1: 5268888429175859039
-      Fireworks_2_2: -8191298808620562461
-      Fireworks_2_3: 7175532672824954913
-      Fireworks_2_4: 722497923818475698
-      Fireworks_2_5: -3688437433284978560
-      Fireworks_2_6: -6900585831478369012
-      Fireworks_2_7: 6548314824686675509
-      Fireworks_2_8: -1883324127778896626
+      Speed_0_0: -2989312710686387315
+      Speed_0_1: 4029308953350785895
+      Speed_0_2: 9129445732768258996
+      Speed_0_3: -7833646146274054084
+      Speed_0_4: -6886628163224629381
+      Speed_0_5: 6843990693489667486
+      Speed_0_6: -7506417280188512354
+      Speed_0_7: -3337459561995138663
   mipmapLimitGroupName: 
   pSDRemoveMatte: 0
   userData: 
