@@ -24,6 +24,16 @@ public class FeedPuzzle : MonoBehaviour
     public GameObject[] showOnDrop;
     public GameObject[] hideOnDrop;
 
+    [Header("Take-to-solve: solved when this item is taken off the post (Flashbang: the flashlight)")]
+    public DraggableItem solveWhenTaken;
+    [Tooltip("A white-out flash and a bang when it solves (softened by Reduce flash).")]
+    public bool flashbang;
+    [Tooltip("Gag post: 'solves' by itself the first time it is scrolled into view (Flashbang).")]
+    public bool solveOnView;
+    public float viewDelay = 0.7f;
+    [Tooltip("Counts toward 'x/y feeds fixed'. Off for gag posts.")]
+    public bool countsForProgress = true;
+
     [Header("Solved look")]
     public Image picture;
     public Sprite solvedPicture;
@@ -46,7 +56,27 @@ public class FeedPuzzle : MonoBehaviour
     void Awake()
     {
         if (target) target.onAccepted.AddListener(OnItemPlaced);
+        if (solveWhenTaken) solveWhenTaken.onLeftOrigin += _ => Solve();
         if (reward) reward.gameObject.SetActive(false);
+    }
+
+    PhoneScreen phone;
+
+    void Start()
+    {
+        if (!solveOnView) return;
+        phone = GetComponentInParent<PhoneScreen>();
+        if (!phone) return;
+        phone.onPageChanged.AddListener(_ => { if (Showing) StartCoroutine(SolveWhenSeen()); });
+        if (Showing) StartCoroutine(SolveWhenSeen());
+    }
+
+    bool Showing => phone && phone.CurrentPage == transform;
+
+    IEnumerator SolveWhenSeen()
+    {
+        yield return new WaitForSecondsRealtime(viewDelay);        // let it land and be read first
+        if (Showing) Solve();
     }
 
     void OnItemPlaced()
@@ -67,7 +97,7 @@ public class FeedPuzzle : MonoBehaviour
         Solved = true;
         var progress = LevelProgress.Instance;
         int index = progress ? progress.SolvedCount : 0;
-        bool finale = progress && index + 1 >= progress.Total;
+        bool finale = countsForProgress && progress && index + 1 >= progress.Total;
         StartCoroutine(Lock());
         StartCoroutine(SolveRoutine(index, finale));
     }
@@ -76,6 +106,13 @@ public class FeedPuzzle : MonoBehaviour
     {
         var at = target ? target.Rect : (RectTransform)transform;
         yield return new WaitForSecondsRealtime(0.12f);
+        if (flashbang)
+        {
+            // White-out: exposure blown up, then a slow recovery (Spike scales it down under Reduce flash).
+            FeelPost.Spike(FeelPost.Ch.Exposure, 4f, 1.1f);
+            Sfx.Play("thud", 0.6f, 1f);
+            Sfx.Play("chime", 2f, 0.8f);
+        }
         Juice.Solved(at, index, finale);
         yield return new WaitForSecondsRealtime(0.04f);          // inside the glitch: swap unseen
         if (picture && solvedPicture) picture.sprite = solvedPicture;
@@ -83,7 +120,7 @@ public class FeedPuzzle : MonoBehaviour
         Set(showOnSolve, true);
         Set(hideOnSolve, false);
         onSolved.Invoke();
-        if (LevelProgress.Instance) LevelProgress.Instance.Report(this);
+        if (LevelProgress.Instance && countsForProgress) LevelProgress.Instance.Report(this);
         if (reward)
         {
             yield return new WaitForSecondsRealtime(finale ? 0.7f : 0.3f);

@@ -40,6 +40,13 @@ public class CommentSheet : MonoBehaviour
     float OpenY => -(FeedLayout.SheetRadius + FeedLayout.SheetBounceRoom);
     float HiddenY => -panel.rect.height;
 
+    // A 1-unit divider drops below a pixel and breaks into dashes when the phone tilts: keep it 2.
+    void Awake()
+    {
+        var divider = panel ? panel.Find("Header/Divider") as RectTransform : null;
+        if (divider && divider.sizeDelta.y < 2f) divider.sizeDelta = new Vector2(divider.sizeDelta.x, 2f);
+    }
+
     public void Open(FeedPost p)
     {
         post = p;
@@ -200,6 +207,26 @@ public class CommentSheet : MonoBehaviour
             ii.preserveAspect = c.image;
             ii.raycastTarget = false;
             Fixed(img, FeedLayout.CommentImageWidth, FeedLayout.CommentImageHeight);
+
+            // A picture you can drop an item on, which trades it for another (bucket -> water).
+            if (!string.IsNullOrEmpty(c.dropAccepts))
+            {
+                if (!c.dropUsed)
+                {
+                    var spot = img.gameObject.AddComponent<DropTarget>();
+                    spot.accepts = c.dropAccepts;
+                    spot.gives = c.dropGives;
+                    spot.giveParent = img;
+                    spot.onAccepted.AddListener(() => c.dropUsed = true);
+                    spot.onGiven += given => given.onLeftOrigin += _ => c.givenTaken = true;
+                }
+                else if (!c.givenTaken && ItemCatalog.Instance)
+                {
+                    // Sheet reopened before the result was taken: it is still waiting on the picture.
+                    var given = ItemCatalog.Instance.Create(c.dropGives, img);
+                    if (given) given.onLeftOrigin += _ => c.givenTaken = true;
+                }
+            }
         }
 
         Label(body, "Reply", "Reply", FeedLayout.TypeMeta, FeedLayout.TextMuted, false);

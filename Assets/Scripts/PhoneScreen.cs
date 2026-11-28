@@ -60,6 +60,9 @@ public class PhoneScreen : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndD
     static int Wrap(int i, int n) => (i % n + n) % n;
     bool Loops => loop && PageCount > 1;
 
+    // Rotation-safe clipping: the phone tilts when focused, which RectMask2D can't follow.
+    void Awake() => StencilClip.Convert(transform.parent ? transform.parent : transform);
+
     void Start() => LayoutPages();
 
     /// <summary>Fits each page to the screen and places them around the current view.</summary>

@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 using UnityEngine.Video;
 
@@ -9,9 +10,11 @@ using UnityEngine.Video;
 /// Main menu over the intro video, which waits frozen on the "Huss Huss Huss" phone screen.
 /// Two buttons:
 ///   START : the buttons fade away, the video plays on once to its end (with sound), then the
-///           screen fades to black, the game loads and fades in (SceneFader). Enter does the same.
+///           screen fades to black, the game loads and fades in (SceneFader).
 ///   EXIT  : fade to black and quit (no cutscene). In WebGL a page can't close itself, so
 ///           there EXIT is hidden.
+/// START is focused on open, so keyboard (Enter/Space), mouse and gamepad (South button) all work
+/// and the focused button is the one that fires. Buttons sit inside the device safe area.
 /// The video plays from StreamingAssets/menu.mp4 by URL, which also works in WebGL builds; its
 /// sound only starts after START (a click), so browsers allow it.
 /// </summary>
@@ -33,7 +36,9 @@ public class MainMenu : MonoBehaviour
     float playStarted;
     bool videoFailed;
     Stage stage = Stage.Holding;
-    RectTransform videoRect, canvasRect;
+    RectTransform videoRect, canvasRect, safeRect;
+    Button startButton;
+    Vector4 appliedInsets = new Vector4(-1, -1, -1, -1);
 
     void Start()
     {
@@ -41,6 +46,7 @@ public class MainMenu : MonoBehaviour
         if (!fontBold) fontBold = font;
         BuildUI();
         StartVideo();
+        FocusStart();
     }
 
     void Update()
@@ -51,16 +57,17 @@ public class MainMenu : MonoBehaviour
             // Freeze on the "Huss Huss Huss" screen until START.
             if (stage == Stage.Holding && video.isPlaying && video.time >= holdTime) video.Pause();
         }
-        var kb = UnityEngine.InputSystem.Keyboard.current;
-        if (stage == Stage.Holding && kb != null && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame))
-            StartGame();
+        // A click on empty space clears the selection; put focus back so keyboard and gamepad still work.
+        if (stage == Stage.Holding && EventSystem.current && !EventSystem.current.currentSelectedGameObject) FocusStart();
         // Safety net: if the video never reports its end, go on anyway.
         if (stage == Stage.Playing && Time.unscaledTime - playStarted > VideoLength() + 2f) Leave();
+        IdleMotion();
     }
 
     // Cover the screen with the video, keeping its 854:480 shape (crops the long side).
     void LateUpdate()
     {
+        ApplySafeArea();
         if (!videoRect || !canvasRect) return;
         Vector2 screen = canvasRect.rect.size;
         float k = Mathf.Max(screen.x / 854f, screen.y / 480f);
@@ -105,6 +112,25 @@ public class MainMenu : MonoBehaviour
     }
 
     // ------------------------------------------------------------------ buttons
+
+    void FocusStart()
+    {
+        if (EventSystem.current && startButton) EventSystem.current.SetSelectedGameObject(startButton.gameObject);
+    }
+
+    // Keeps the button group inside the device safe area (notches, rounded corners, home bar).
+    // Insets are in canvas units: screen pixels times canvas height / screen height.
+    void ApplySafeArea()
+    {
+        if (!safeRect || !canvasRect || Screen.height <= 0) return;
+        Rect s = Screen.safeArea;
+        float k = canvasRect.rect.height / Screen.height;
+        var insets = new Vector4(s.xMin * k, s.yMin * k, (Screen.width - s.xMax) * k, (Screen.height - s.yMax) * k);
+        if (insets == appliedInsets) return;
+        appliedInsets = insets;
+        safeRect.offsetMin = new Vector2(insets.x, insets.y);
+        safeRect.offsetMax = new Vector2(-insets.z, -insets.w);
+    }
 
     void StartGame()
     {
@@ -167,40 +193,127 @@ public class MainMenu : MonoBehaviour
         raw.raycastTarget = false;
         StartCoroutine(AssignTexture(raw));
 
-        // START and EXIT, beside the phone in the video (left side).
-        var buttons = (RectTransform)new GameObject("Buttons", typeof(RectTransform)).transform;
-        buttons.SetParent(canvasRect, false);
-        buttons.anchorMin = buttons.anchorMax = new Vector2(0, 0.5f);
-        buttons.pivot = new Vector2(0, 0.5f);
-        buttons.anchoredPosition = new Vector2(160, -40);
-        buttons.sizeDelta = new Vector2(380, 200);
+        // Safe-area root: stretches over the canvas, shrunk to the device's safe area in ApplySafeArea.
+        safeRect = (RectTransform)new GameObject("SafeArea", typeof(RectTransform)).transform;
+        safeRect.SetParent(canvasRect, false);
+        safeRect.anchorMin = Vector2.zero; safeRect.anchorMax = Vector2.one;
+        safeRect.offsetMin = safeRect.offsetMax = Vector2.zero;
 
-        MakeButton(buttons, "Start", "START", new Vector2(0, 50), new Vector2(380, 96), new Color(1f, 0.33f, 0.4f), 44, StartGame);
+        IgUI.SetFonts(font, fontBold);
+
+        // Soft shade rising from the bottom edge so the buttons read on any video frame.
+        var shade = IgUI.Rect("Shade", canvasRect);
+        shade.SetSiblingIndex(videoRect.GetSiblingIndex() + 1);
+        shade.anchorMin = new Vector2(0, 0); shade.anchorMax = new Vector2(1, 0); shade.pivot = new Vector2(0.5f, 0);
+        shade.offsetMin = Vector2.zero; shade.offsetMax = new Vector2(0, 440);
+        var si = shade.gameObject.AddComponent<Image>();
+        si.sprite = IgUI.FadeUp();
+        si.color = new Color(0, 0, 0, 0.7f); si.raycastTarget = false;
+        shadeGroup = shade.gameObject.AddComponent<CanvasGroup>();
+
+        // Menu stack, bottom-centre of the safe area: primary START (IG gradient) on top, secondary
+        // EXIT under it. One centre line, 16 apart.
+        var column = IgUI.Place(IgUI.Rect("Menu", safeRect), new Vector2(0.5f, 0), new Vector2(0, 72), new Vector2(420, 164));
+        float y = 0f;
+        Button exit = null;
 #if !UNITY_WEBGL || UNITY_EDITOR
-        MakeButton(buttons, "Exit", "EXIT", new Vector2(0, -60), new Vector2(380, 76), new Color(0, 0, 0, 0.65f), 34, ExitGame);
+        exit = IgUI.Button(Item(column, "Exit", ref y, 64, 16, 360), "EXIT", IgUI.Style.Secondary, ExitGame, 26);
+        exit.gameObject.AddComponent<MenuButtonMotion>();
 #endif
+        // Halo behind START: the same gradient, larger and soft, breathing (idle motion).
+        var startRow = Item(column, "Start", ref y, 84, 0);
+        halo = IgUI.Place(IgUI.Rect("Halo", column), new Vector2(0.5f, 0), startRow.anchoredPosition, startRow.sizeDelta);
+        halo.pivot = new Vector2(0.5f, 0.5f);
+        halo.SetSiblingIndex(startRow.GetSiblingIndex());
+        var hi = halo.gameObject.AddComponent<Image>();
+        hi.sprite = IgUI.GradientPill(); hi.type = Image.Type.Sliced; hi.pixelsPerUnitMultiplier = 68f / 84f;
+        hi.color = new Color(1, 1, 1, 0.35f); hi.raycastTarget = false;
+        startButton = IgUI.Button(startRow, "START", IgUI.Style.Gradient, StartGame, 36);
+        startButton.gameObject.AddComponent<MenuButtonMotion>().breathe = true;
+
+        // Gamepad / keyboard: straight up-down between the two buttons.
+        if (exit)
+        {
+            startButton.navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnDown = exit, selectOnUp = exit };
+            exit.navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnUp = startButton, selectOnDown = startButton };
+        }
+
+        // Entrance order: top to bottom (START, then EXIT).
+        entrance.Clear();
+        for (int i = column.childCount - 1; i >= 0; i--)
+        {
+            var c = (RectTransform)column.GetChild(i);
+            if (c != halo) entrance.Add(c);
+        }
+        StartCoroutine(Entrance());
     }
 
-    void MakeButton(RectTransform parent, string name, string label, Vector2 pos, Vector2 size, Color color, int fontSize, UnityEngine.Events.UnityAction onClick)
-    {
-        var r = (RectTransform)new GameObject(name, typeof(RectTransform)).transform;
-        r.SetParent(parent, false);
-        r.anchorMin = r.anchorMax = new Vector2(0, 0.5f);
-        r.pivot = new Vector2(0, 0.5f);
-        r.anchoredPosition = pos;
-        r.sizeDelta = size;
-        r.gameObject.AddComponent<Image>().color = color;
-        r.gameObject.AddComponent<Button>().onClick.AddListener(onClick);
+    // ------------------------------------------------------------------ motion
 
-        var lr = (RectTransform)new GameObject("Label", typeof(RectTransform)).transform;
-        lr.SetParent(r, false);
-        lr.anchorMin = Vector2.zero; lr.anchorMax = Vector2.one;
-        lr.offsetMin = lr.offsetMax = Vector2.zero;
-        var t = lr.gameObject.AddComponent<Text>();
-        t.font = fontBold; t.text = label; t.fontSize = fontSize; t.alignment = TextAnchor.MiddleCenter;
-        t.color = Color.white; t.raycastTarget = false;
-        t.horizontalOverflow = HorizontalWrapMode.Overflow;
-        t.verticalOverflow = VerticalWrapMode.Overflow;
+    readonly List<RectTransform> entrance = new List<RectTransform>();
+    RectTransform halo;
+    CanvasGroup shadeGroup;
+    bool entered;
+
+    [Header("Motion")]
+    public float entranceDelay = 0.35f;
+    public float entranceStagger = 0.09f;
+    public float entranceTime = 0.5f;
+    public float entranceRise = 48f;
+
+    // A child of the column, centred, stacked upwards from the bottom (y grows as items are added).
+    static RectTransform Item(RectTransform column, string name, ref float y, float height, float gapAbove, float width = 420)
+    {
+        var rt = IgUI.Place(IgUI.Rect(name, column), new Vector2(0.5f, 0), new Vector2(0, y + height / 2f), new Vector2(width, height));
+        rt.pivot = new Vector2(0.5f, 0.5f);                 // scale motion grows from the centre
+        y += height + gapAbove;
+        return rt;
+    }
+
+    // Items slide up and fade in one after another; the shade fades in under them.
+    IEnumerator Entrance()
+    {
+        var rest = new Vector2[entrance.Count];
+        var groups = new CanvasGroup[entrance.Count];
+        for (int i = 0; i < entrance.Count; i++)
+        {
+            rest[i] = entrance[i].anchoredPosition;
+            groups[i] = entrance[i].gameObject.AddComponent<CanvasGroup>();
+            groups[i].alpha = 0f;
+            entrance[i].anchoredPosition = rest[i] - new Vector2(0, entranceRise);
+        }
+        if (halo) halo.gameObject.SetActive(false);
+        if (shadeGroup) shadeGroup.alpha = 0f;
+
+        float t0 = Time.unscaledTime + entranceDelay;
+        float end = entranceTime + entranceStagger * (entrance.Count - 1);
+        for (float e = 0; e <= end + 0.01f; e = Time.unscaledTime - t0)
+        {
+            if (e >= 0f)
+            {
+                if (shadeGroup) shadeGroup.alpha = Mathf.Clamp01(e / 0.4f);
+                for (int i = 0; i < entrance.Count; i++)
+                {
+                    float k = Mathf.Clamp01((e - i * entranceStagger) / entranceTime);
+                    entrance[i].anchoredPosition = rest[i] - new Vector2(0, entranceRise * (1f - Tween.Evaluate(Ease.OutBack, k)));
+                    groups[i].alpha = Mathf.Clamp01(k * 1.6f);
+                }
+            }
+            yield return null;
+        }
+        for (int i = 0; i < entrance.Count; i++) { entrance[i].anchoredPosition = rest[i]; groups[i].alpha = 1f; }
+        if (shadeGroup) shadeGroup.alpha = 1f;
+        if (halo) halo.gameObject.SetActive(true);
+        entered = true;
+    }
+
+    // Idle: the halo behind START breathes.
+    void IdleMotion()
+    {
+        if (!entered || stage != Stage.Holding || !halo) return;
+        float b = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 2.2f);
+        halo.localScale = new Vector3(1f + 0.06f * b, 1f + 0.22f * b, 1f);
+        halo.GetComponent<Image>().color = new Color(1, 1, 1, 0.18f + 0.22f * (1f - b));
     }
 
     // The RawImage shows the video's RenderTexture once the video is running.

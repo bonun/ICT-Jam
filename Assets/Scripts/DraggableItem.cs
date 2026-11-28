@@ -232,7 +232,7 @@ public class DraggableItem : MonoBehaviour,
         var page = target.CurrentPage;
         DropTarget hit = held;
         if (!hit)
-            foreach (var t in page.GetComponentsInChildren<DropTarget>())
+            foreach (var t in Spots(target))
             {
                 if (!t.isActiveAndEnabled || t.Done) continue;
                 if (RectTransformUtility.RectangleContainsScreenPoint(t.Rect, e.position, e.pressEventCamera)) { hit = t; break; }
@@ -375,12 +375,20 @@ public class DraggableItem : MonoBehaviour,
         return null;
     }
 
+    /// <summary>The spots a drop on this phone can reach: the open comment sheet's (a comment
+    /// picture), else the post showing.</summary>
+    static DropTarget[] Spots(PhoneScreen phone)
+    {
+        var sheet = phone.GetComponentInChildren<CommentSheet>();
+        if (sheet && sheet.IsOpen) return sheet.GetComponentsInChildren<DropTarget>();
+        var page = phone.CurrentPage;
+        return page ? page.GetComponentsInChildren<DropTarget>() : new DropTarget[0];
+    }
+
     DropTarget SpotNear(PhoneScreen phone, Vector3 world)
     {
-        var page = phone.CurrentPage;
-        if (!page) return null;
         DropTarget best = null; float bestD = float.MaxValue;
-        foreach (var t in page.GetComponentsInChildren<DropTarget>())
+        foreach (var t in Spots(phone))
         {
             if (!t.isActiveAndEnabled || !t.Wants(this)) continue;
             float unit = Mathf.Max(0.0001f, t.Rect.lossyScale.x);

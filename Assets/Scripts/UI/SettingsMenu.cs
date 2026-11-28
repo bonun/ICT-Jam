@@ -1,14 +1,21 @@
+using System.Collections;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 /// <summary>
-/// Settings button in the top-left corner; Esc opens and closes it too.
-///   Sound volume slider: AudioListener.volume (every sound), remembered between visits.
-///   In a level : Retry (fade), Main Menu and Exit Game (both play the exit cutscene)
-///   Main menu  : Exit Game (plain fade, no cutscene)
-/// Created automatically in any scene with phones (not the main menu); no scene setup needed.
+/// Settings, Instagram style. A "☰ Settings" pill in the top-left HUD (Esc also opens/closes it)
+/// opens a modal card over a dimmed screen:
+///   header      : "Settings" + close
+///   Sound volume: slider (AudioListener.volume, every sound), remembered between visits
+///   Phone light : switch (ScreenGlow.LightOn), remembered too
+///   actions     : Retry, Main Menu, Exit Game (red), as an Instagram action list.
+///                 In a level Main Menu / Exit play the exit cutscene; on the menu only Exit shows.
+/// Gamepad/keyboard: the slider is selected on open, up/down walks the rows (wrapping), left/right
+/// moves the slider, Submit presses; focus stays inside the card. Clicking the dim area closes it.
+/// Created automatically in any scene with phones; no scene setup needed.
 /// </summary>
 public class SettingsMenu : MonoBehaviour
 {
@@ -16,9 +23,11 @@ public class SettingsMenu : MonoBehaviour
 
     public static SettingsMenu Instance { get; private set; }
 
-    Font font;
     GameObject panel;
+    RectTransform card;
     Text valueText;
+    Slider volume;
+    Selectable first;
     bool inLevel;
 
     // Apply the saved volume before anything plays.
@@ -27,11 +36,11 @@ public class SettingsMenu : MonoBehaviour
     static void ApplySavedVolume()
     {
         AudioListener.volume = SavedVolume();
-        UnityEngine.SceneManagement.SceneManager.sceneLoaded -= OnSceneLoaded;
-        UnityEngine.SceneManagement.SceneManager.sceneLoaded += OnSceneLoaded;
+        SceneManager.sceneLoaded -= OnSceneLoaded;
+        SceneManager.sceneLoaded += OnSceneLoaded;
     }
 
-    static void OnSceneLoaded(UnityEngine.SceneManagement.Scene s, UnityEngine.SceneManagement.LoadSceneMode m) => Bootstrap();
+    static void OnSceneLoaded(Scene s, LoadSceneMode m) => Bootstrap();
 
     static void Bootstrap()
     {
@@ -54,8 +63,6 @@ public class SettingsMenu : MonoBehaviour
 
     void Start()
     {
-        var anyText = FindAnyObjectByType<Text>();
-        font = anyText ? anyText.font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         inLevel = FindAnyObjectByType<PhoneScreen>() != null;
         BuildUI();
     }
@@ -64,11 +71,17 @@ public class SettingsMenu : MonoBehaviour
     {
         if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame && !SceneFader.Busy && panel)
             Toggle();
+        // Keep keyboard/gamepad focus inside the open card (a click on nothing clears it).
+        if (panel && panel.activeSelf && EventSystem.current)
+        {
+            var sel = EventSystem.current.currentSelectedGameObject;
+            if (!sel || !sel.transform.IsChildOf(card)) Select(first);
+        }
     }
 
-    void Retry() { panel.SetActive(false); SceneFader.FadeToScene(SceneManager.GetActiveScene().name); }
-    void ToMainMenu() { panel.SetActive(false); SceneFader.CutsceneToScene(SceneFader.MenuScene); }
-    void ExitGame() { panel.SetActive(false); SceneFader.Quit(cutscene: inLevel); }
+    void Retry() { Close(); SceneFader.FadeToScene(SceneManager.GetActiveScene().name); }
+    void ToMainMenu() { Close(); SceneFader.CutsceneToScene(SceneFader.MenuScene); }
+    void ExitGame() { Close(); SceneFader.Quit(cutscene: inLevel); }
 
     void SetVolume(float v)
     {
@@ -80,91 +93,224 @@ public class SettingsMenu : MonoBehaviour
     void Toggle()
     {
         if (SceneFader.Busy) return;
-        panel.SetActive(!panel.activeSelf);
+        if (panel.activeSelf) Close(); else Open();
+    }
+
+    void Open()
+    {
+        panel.SetActive(true);
+        Select(first);
+        StopAllCoroutines();
+        StartCoroutine(Pop());
+    }
+
+    void Close()
+    {
+        panel.SetActive(false);
+        if (EventSystem.current) EventSystem.current.SetSelectedGameObject(null);
+    }
+
+    static void Select(Selectable s)
+    {
+        if (s && EventSystem.current) EventSystem.current.SetSelectedGameObject(s.gameObject);
+    }
+
+    // Card pops in (unscaled time: works during slow-mo too).
+    IEnumerator Pop()
+    {
+        var g = card.GetComponent<CanvasGroup>();
+        for (float e = 0; e < 0.18f; e += Time.unscaledDeltaTime)
+        {
+            float k = Tween.Evaluate(Ease.OutBack, e / 0.18f);
+            card.localScale = Vector3.one * Mathf.LerpUnclamped(0.94f, 1f, k);
+            g.alpha = Mathf.Clamp01(e / 0.12f);
+            yield return null;
+        }
+        card.localScale = Vector3.one;
+        g.alpha = 1f;
     }
 
     // ------------------------------------------------------------------ UI
 
+    const float CardWidth = 520f, Pad = 28f, RowH = 64f, ActionH = 60f;
+
     void BuildUI()
     {
-        var canvasGO = new GameObject("SettingsCanvas", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
-        canvasGO.transform.SetParent(transform, false);
-        var canvas = canvasGO.GetComponent<Canvas>();
-        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        canvas.sortingOrder = 510;
-        var scaler = canvasGO.GetComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1920, 1080);
-        scaler.matchWidthOrHeight = 0.5f;
-        var root = (RectTransform)canvasGO.transform;
+        var safe = IgUI.OverlayCanvas("SettingsCanvas", transform, 510, raycaster: true);
+        var canvasRoot = (RectTransform)safe.parent;
 
-        // Button, top-left.
-        var button = Box("SettingsButton", root, new Vector2(0, 1), new Vector2(0, 1), new Vector2(24, -24), new Vector2(200, 64), new Color(0, 0, 0, 0.6f));
-        button.gameObject.AddComponent<Button>().onClick.AddListener(Toggle);
-        Label(button, "Settings", 26, TextAnchor.MiddleCenter);
+        // HUD pill, top-left: ☰ Settings (same height and margin as the other HUD pills).
+        var open = IgUI.Place(IgUI.Rect("SettingsButton", safe), new Vector2(0, 1),
+                              new Vector2(IgUI.HudMargin, -IgUI.HudMargin), new Vector2(186, IgUI.HudHeight));
+        var openImg = IgUI.Panel(open, IgUI.Glass, 28, raycast: true);
+        var openBtn = open.gameObject.AddComponent<Button>();
+        openBtn.targetGraphic = openImg;
+        openBtn.navigation = new Navigation { mode = Navigation.Mode.None };   // HUD: mouse / Esc only
+        openBtn.onClick.AddListener(Toggle);
+        Hamburger(open, new Vector2(30, 0));
+        var openLabel = IgUI.Label(open, "Settings", 22, IgUI.Text, true, TextAnchor.MiddleLeft);
+        ((RectTransform)openLabel.transform).offsetMin = new Vector2(64, 0);
 
-        // Dim the game behind the open panel (and catch clicks there).
-        var dim = Box("Dim", root, Vector2.zero, Vector2.zero, Vector2.zero, Vector2.zero, new Color(0, 0, 0, 0.5f));
-        dim.anchorMin = Vector2.zero; dim.anchorMax = Vector2.one; dim.offsetMin = dim.offsetMax = Vector2.zero;
-
-        // Panel, centre of the screen. Level: 3 buttons; main menu: Exit only.
-        var actions = inLevel
-            ? new (string, UnityEngine.Events.UnityAction)[] { ("Retry", Retry), ("Main Menu", ToMainMenu), ("Exit Game", ExitGame) }
-            : new (string, UnityEngine.Events.UnityAction)[] { ("Exit Game", ExitGame) };
-        float height = 230 + actions.Length * 76 + 30;
-        var p = Box("SettingsPanel", dim, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(600, height), new Color(0.06f, 0.07f, 0.1f, 0.97f));
+        // Dim layer over the whole screen (outside the safe area); a click on it closes.
+        var dim = IgUI.Stretch(IgUI.Rect("Dim", canvasRoot));
+        var dimImg = dim.gameObject.AddComponent<Image>();
+        dimImg.color = new Color(0, 0, 0, 0.6f);
+        var dimBtn = dim.gameObject.AddComponent<Button>();
+        dimBtn.transition = Selectable.Transition.None;
+        dimBtn.navigation = new Navigation { mode = Navigation.Mode.None };
+        dimBtn.onClick.AddListener(Close);
         panel = dim.gameObject;
-        dim.gameObject.AddComponent<Button>().onClick.AddListener(Toggle);          // click outside = close
-        p.gameObject.AddComponent<Button>().transition = Selectable.Transition.None; // clicks on the panel stay there
 
-        Label(Child("Title", p, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -24), new Vector2(520, 50)), "SETTINGS", 32, TextAnchor.MiddleCenter)
-            .fontStyle = FontStyle.Bold;
+        // The card.
+        card = IgUI.Place(IgUI.Rect("SettingsCard", dim), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(CardWidth, 0));
+        IgUI.Panel(card, IgUI.Surface, 24, raycast: true);
+        card.gameObject.AddComponent<CanvasGroup>();
+        var cardBtn = card.gameObject.AddComponent<Button>();                 // clicks on the card stay there
+        cardBtn.transition = Selectable.Transition.None;
+        cardBtn.navigation = new Navigation { mode = Navigation.Mode.None };
+        var col = card.gameObject.AddComponent<VerticalLayoutGroup>();
+        col.childControlWidth = col.childControlHeight = true;
+        col.childForceExpandWidth = true; col.childForceExpandHeight = false;
+        col.padding = new RectOffset(0, 0, 0, 8);
+        var fit = card.gameObject.AddComponent<ContentSizeFitter>();
+        fit.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
 
-        var close = Box("Close", p, new Vector2(1, 1), new Vector2(1, 1), new Vector2(-16, -16), new Vector2(56, 56), new Color(1, 1, 1, 0.12f));
-        close.gameObject.AddComponent<Button>().onClick.AddListener(Toggle);
-        Label(close, "X", 28, TextAnchor.MiddleCenter);
+        // Header: title centred, close on the right.
+        var header = Row(card, "Header", 64);
+        IgUI.Label(header, "Settings", IgUI.SizeTitle - 4, IgUI.Text, true);
+        var close = IgUI.Place(IgUI.Rect("Close", header), new Vector2(1, 0.5f), new Vector2(-12, 0), new Vector2(48, 48));
+        var closeImg = IgUI.Panel(close, new Color(1, 1, 1, 0.001f), 24, raycast: true);
+        var closeBtn = close.gameObject.AddComponent<Button>();
+        closeBtn.targetGraphic = closeImg;
+        var cc = closeBtn.colors; cc.highlightedColor = new Color(1, 1, 1, 0.1f); cc.selectedColor = new Color(1, 1, 1, 0.1f); closeBtn.colors = cc;
+        closeBtn.onClick.AddListener(Close);
+        CloseGlyph(close);
+        Separator(card);
 
-        Label(Child("VolumeLabel", p, new Vector2(0, 1), new Vector2(0, 1), new Vector2(40, -96), new Vector2(300, 40)), "Sound volume", 26, TextAnchor.MiddleLeft);
-        valueText = Label(Child("VolumeValue", p, new Vector2(1, 1), new Vector2(1, 1), new Vector2(-40, -96), new Vector2(120, 40)), "", 26, TextAnchor.MiddleRight);
+        // Sound volume: label + value on one line, the slider under it.
+        var vol = Row(card, "Volume", 104);
+        var vl = IgUI.Label(vol, "Sound volume", IgUI.SizeBody, IgUI.Text, false, TextAnchor.UpperLeft);
+        Inset((RectTransform)vl.transform, Pad, 20);
+        valueText = IgUI.Label(vol, "", IgUI.SizeBody, IgUI.TextMuted, false, TextAnchor.UpperRight);
+        Inset((RectTransform)valueText.transform, Pad, 20);
+        var sliderRt = IgUI.Rect("Slider", vol);
+        sliderRt.anchorMin = new Vector2(0, 0); sliderRt.anchorMax = new Vector2(1, 0); sliderRt.pivot = new Vector2(0.5f, 0);
+        sliderRt.offsetMin = new Vector2(Pad, 18); sliderRt.offsetMax = new Vector2(-Pad, 50);
+        volume = MakeSlider(sliderRt);
+        volume.value = AudioListener.volume;
+        SetVolume(volume.value);
+        volume.onValueChanged.AddListener(SetVolume);
 
-        var slider = MakeSlider(Child("VolumeSlider", p, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -146), new Vector2(520, 44)));
-        slider.value = AudioListener.volume;
-        SetVolume(slider.value);
-        slider.onValueChanged.AddListener(SetVolume);
+        // Phone light: label left, Instagram switch right.
+        var light = Row(card, "PhoneLight", RowH);
+        var ll = IgUI.Label(light, "Phone light", IgUI.SizeBody, IgUI.Text, false, TextAnchor.MiddleLeft);
+        Inset((RectTransform)ll.transform, Pad, 0);
+        var sw = MakeSwitch(light, ScreenGlow.LightOn, on => ScreenGlow.LightOn = on);
+        Separator(card);
 
-        for (int i = 0; i < actions.Length; i++)
+        // Actions, Instagram action-list style: centred text rows, destructive one in red.
+        var actions = new System.Collections.Generic.List<Selectable> { volume, sw };
+        if (inLevel)
         {
-            var (label, act) = actions[i];
-            bool exit = label == "Exit Game";
-            var b = Box(label, p, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -230 - i * 76), new Vector2(440, 64),
-                        exit ? new Color(0.75f, 0.2f, 0.25f) : new Color(1, 1, 1, 0.14f));
-            b.gameObject.AddComponent<Button>().onClick.AddListener(act);
-            Label(b, label, 28, TextAnchor.MiddleCenter).fontStyle = FontStyle.Bold;
+            actions.Add(IgUI.Button(Row(card, "Retry", ActionH), "Retry", IgUI.Style.Plain, Retry, IgUI.SizeBody));
+            Separator(card);
+            actions.Add(IgUI.Button(Row(card, "MainMenu", ActionH), "Main Menu", IgUI.Style.Plain, ToMainMenu, IgUI.SizeBody));
+            Separator(card);
         }
+        actions.Add(IgUI.Button(Row(card, "ExitGame", ActionH), "Exit Game", IgUI.Style.Destructive, ExitGame, IgUI.SizeBody));
+        actions.Add(closeBtn);
 
+        // Up/down walks the list and wraps (the close button sits between the last row and the slider).
+        for (int i = 0; i < actions.Count; i++)
+        {
+            var nav = new Navigation
+            {
+                mode = Navigation.Mode.Explicit,
+                selectOnUp = actions[(i - 1 + actions.Count) % actions.Count],
+                selectOnDown = actions[(i + 1) % actions.Count],
+            };
+            actions[i].navigation = nav;
+        }
+        first = volume;
         panel.SetActive(false);
     }
 
-    // Track (dark), fill (white) and a round-ish handle; 0..1.
-    Slider MakeSlider(RectTransform r)
+    // Fixed-height full-width row in the card.
+    static RectTransform Row(RectTransform parent, string name, float height)
     {
-        var bg = Child("Background", r, new Vector2(0, 0.5f), new Vector2(0, 0.5f), Vector2.zero, Vector2.zero);
-        bg.anchorMin = new Vector2(0, 0.35f); bg.anchorMax = new Vector2(1, 0.65f); bg.offsetMin = bg.offsetMax = Vector2.zero;
-        bg.gameObject.AddComponent<Image>().color = new Color(1, 1, 1, 0.2f);
+        var rt = IgUI.Rect(name, parent);
+        var le = rt.gameObject.AddComponent<LayoutElement>();
+        le.preferredHeight = le.minHeight = height;
+        return rt;
+    }
 
-        var fillArea = Child("Fill Area", r, Vector2.zero, Vector2.zero, Vector2.zero, Vector2.zero);
-        fillArea.anchorMin = new Vector2(0, 0.35f); fillArea.anchorMax = new Vector2(1, 0.65f); fillArea.offsetMin = fillArea.offsetMax = Vector2.zero;
-        var fill = Child("Fill", fillArea, Vector2.zero, Vector2.zero, Vector2.zero, Vector2.zero);
-        fill.anchorMin = Vector2.zero; fill.anchorMax = new Vector2(0, 1); fill.offsetMin = fill.offsetMax = Vector2.zero;
-        fill.gameObject.AddComponent<Image>().color = new Color(1f, 0.33f, 0.4f);
+    static void Separator(RectTransform parent)
+    {
+        var rt = Row(parent, "Separator", 1.5f);
+        var img = rt.gameObject.AddComponent<Image>();
+        img.color = IgUI.Separator; img.raycastTarget = false;
+    }
 
-        var handleArea = Child("Handle Slide Area", r, Vector2.zero, Vector2.zero, Vector2.zero, Vector2.zero);
-        handleArea.anchorMin = Vector2.zero; handleArea.anchorMax = Vector2.one;
-        handleArea.offsetMin = new Vector2(16, 0); handleArea.offsetMax = new Vector2(-16, 0);
-        var handle = Child("Handle", handleArea, Vector2.zero, Vector2.zero, Vector2.zero, new Vector2(32, 0));
-        handle.anchorMin = new Vector2(0, 0); handle.anchorMax = new Vector2(0, 1); handle.sizeDelta = new Vector2(32, 0);
-        var hi = handle.gameObject.AddComponent<Image>();
-        hi.color = Color.white;
+    static void Inset(RectTransform rt, float x, float top)
+    {
+        rt.offsetMin = new Vector2(x, 0);
+        rt.offsetMax = new Vector2(-x, -top);
+    }
+
+    // ☰ : three rounded bars (Instagram's menu icon).
+    static void Hamburger(RectTransform parent, Vector2 centre)
+    {
+        for (int i = -1; i <= 1; i++)
+        {
+            var bar = IgUI.Place(IgUI.Rect("Bar", parent), new Vector2(0, 0.5f), centre + new Vector2(-11, i * 7.5f), new Vector2(22, 3.5f));
+            bar.pivot = new Vector2(0, 0.5f);
+            IgUI.Panel(bar, IgUI.Text, 2);
+        }
+    }
+
+    // ✕ : two crossed rounded bars.
+    static void CloseGlyph(RectTransform parent)
+    {
+        foreach (float a in new[] { 45f, -45f })
+        {
+            var bar = IgUI.Place(IgUI.Rect("Cross", parent), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(22, 3));
+            bar.localRotation = Quaternion.Euler(0, 0, a);
+            IgUI.Panel(bar, IgUI.Text, 2);
+        }
+    }
+
+    // Instagram-ish slider: thin dark track, white fill, white round knob.
+    static Slider MakeSlider(RectTransform r)
+    {
+        var bg = IgUI.Rect("Track", r);
+        bg.anchorMin = new Vector2(0, 0.5f); bg.anchorMax = new Vector2(1, 0.5f);
+        bg.sizeDelta = new Vector2(0, 6);
+        IgUI.Panel(bg, IgUI.SurfaceHi, 3);
+
+        var fillArea = IgUI.Rect("Fill Area", r);
+        fillArea.anchorMin = new Vector2(0, 0.5f); fillArea.anchorMax = new Vector2(1, 0.5f);
+        fillArea.sizeDelta = new Vector2(0, 6);
+        var fill = IgUI.Rect("Fill", fillArea);
+        fill.anchorMin = Vector2.zero; fill.anchorMax = new Vector2(0, 1);
+        fill.offsetMin = fill.offsetMax = Vector2.zero;
+        IgUI.Panel(fill, IgUI.Text, 3);
+
+        // The Slider stretches the handle over the slide area's full height, so the area itself is
+        // knob-sized (20 tall), centred on the track, inset half a knob at each end.
+        const float knob = 20f;
+        var handleArea = IgUI.Rect("Handle Slide Area", r);
+        handleArea.anchorMin = new Vector2(0, 0.5f); handleArea.anchorMax = new Vector2(1, 0.5f);
+        handleArea.sizeDelta = new Vector2(-knob, knob);
+        var handle = IgUI.Rect("Handle", handleArea);
+        handle.sizeDelta = new Vector2(knob, 0);
+        var hi = IgUI.Panel(handle, Color.white, (int)(knob / 2), raycast: true);
+        var ring = handle.gameObject.AddComponent<Outline>();            // focus ring on the knob
+        ring.effectColor = IgUI.Blue; ring.effectDistance = new Vector2(2, -2);
+        ring.enabled = false;
+
+        // Invisible hit area over the whole row height: click or drag anywhere on the track.
+        var hit = r.gameObject.AddComponent<Image>();
+        hit.color = new Color(1, 1, 1, 0.001f);
 
         var s = r.gameObject.AddComponent<Slider>();
         s.fillRect = fill;
@@ -172,38 +318,41 @@ public class SettingsMenu : MonoBehaviour
         s.targetGraphic = hi;
         s.direction = Slider.Direction.LeftToRight;
         s.minValue = 0f; s.maxValue = 1f;
+        r.gameObject.AddComponent<FocusRing>().ring = ring;
         return s;
     }
 
-    RectTransform Box(string name, RectTransform parent, Vector2 anchor, Vector2 pivot, Vector2 pos, Vector2 size, Color color)
+    // Instagram switch: blue track when on, dark when off; white knob slides. Submit/click toggles.
+    static Button MakeSwitch(RectTransform row, bool startOn, System.Action<bool> onChange)
     {
-        var rt = Child(name, parent, anchor, pivot, pos, size);
-        rt.gameObject.AddComponent<Image>().color = color;
-        return rt;
+        var r = IgUI.Place(IgUI.Rect("Switch", row), new Vector2(1, 0.5f), new Vector2(-Pad, 0), new Vector2(56, 32));
+        var track = IgUI.Panel(r, IgUI.SurfaceHi, 16, raycast: true);
+        var knob = IgUI.Place(IgUI.Rect("Knob", r), new Vector2(0, 0.5f), Vector2.zero, new Vector2(26, 26));
+        knob.pivot = new Vector2(0.5f, 0.5f);
+        IgUI.Panel(knob, Color.white, 13);
+        var ring = r.gameObject.AddComponent<Outline>();
+        ring.effectColor = Color.white; ring.effectDistance = new Vector2(3, -3);
+        r.gameObject.AddComponent<MenuFocusRing>();
+
+        bool on = startOn;
+        void Show()
+        {
+            track.color = on ? IgUI.Blue : IgUI.SurfaceHi;
+            knob.anchoredPosition = new Vector2(on ? 56 - 16 : 16, 0);
+        }
+        Show();
+
+        var b = r.gameObject.AddComponent<Button>();
+        b.transition = Selectable.Transition.None;
+        b.onClick.AddListener(() => { on = !on; Show(); onChange(on); Tween.PunchScale(knob, 0.2f, 0.15f, true); });
+        return b;
     }
 
-    static RectTransform Child(string name, RectTransform parent, Vector2 anchor, Vector2 pivot, Vector2 pos, Vector2 size)
+    /// <summary>Shows a ring while this Selectable has keyboard/gamepad focus.</summary>
+    class FocusRing : MonoBehaviour, ISelectHandler, IDeselectHandler
     {
-        var rt = (RectTransform)new GameObject(name, typeof(RectTransform)).transform;
-        rt.SetParent(parent, false);
-        rt.anchorMin = rt.anchorMax = anchor;
-        rt.pivot = pivot;
-        rt.anchoredPosition = pos;
-        rt.sizeDelta = size;
-        return rt;
-    }
-
-    Text Label(RectTransform parent, string text, int size, TextAnchor align)
-    {
-        var rt = (RectTransform)new GameObject("Label", typeof(RectTransform)).transform;
-        rt.SetParent(parent, false);
-        rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
-        rt.offsetMin = rt.offsetMax = Vector2.zero;
-        var t = rt.gameObject.AddComponent<Text>();
-        t.font = font; t.text = text; t.fontSize = size; t.alignment = align;
-        t.color = Color.white; t.raycastTarget = false;
-        t.horizontalOverflow = HorizontalWrapMode.Overflow;
-        t.verticalOverflow = VerticalWrapMode.Overflow;
-        return t;
+        public Outline ring;
+        public void OnSelect(BaseEventData e) { if (ring) ring.enabled = true; }
+        public void OnDeselect(BaseEventData e) { if (ring) ring.enabled = false; }
     }
 }

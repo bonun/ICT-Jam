@@ -1,7 +1,7 @@
 using UnityEngine;
 
 /// <summary>
-/// Top-level layer (last child of the Canvas, outside every phone's RectMask2D) that holds the
+/// Top-level layer (last child of the Canvas, outside every phone's screen mask) that holds the
 /// item being dragged and its after-images, so nothing is clipped while crossing between phones.
 /// </summary>
 [RequireComponent(typeof(RectTransform))]

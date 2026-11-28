@@ -56,41 +56,44 @@ public class ScrollCounter : MonoBehaviour
 
     void UpdateText()
     {
-        if (counterText) counterText.text = $"Scrolls {Total}";
+        if (!counterText) return;
+        counterText.text = FeedLayout.FormatCount(Total);
+        // A little pop on each scroll, like a like count ticking up.
+        if (Session > 0) Tween.PunchScale(counterText.transform, 0.18f, 0.2f, true);
     }
 
+    // Top-right HUD pill, Instagram profile-stat style: the number is the content (bold, white),
+    // "scrolls" is its muted label. Display only: never blocks the phones.
     void BuildUI()
     {
-        var anyText = FindAnyObjectByType<Text>();
-        var font = anyText ? anyText.font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        var safe = IgUI.OverlayCanvas("ScrollCounterCanvas", transform, 500, raycaster: false);
 
-        var canvasGO = new GameObject("ScrollCounterCanvas", typeof(Canvas), typeof(CanvasScaler));
-        canvasGO.transform.SetParent(transform, false);
-        var canvas = canvasGO.GetComponent<Canvas>();
-        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        canvas.sortingOrder = 500;
-        var scaler = canvasGO.GetComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1920, 1080);
-        scaler.matchWidthOrHeight = 0.5f;
+        var pill = IgUI.Place(IgUI.Rect("Counter", safe), new Vector2(1, 1),
+                              new Vector2(-IgUI.HudMargin, -IgUI.HudMargin), new Vector2(0, IgUI.HudHeight));
+        IgUI.Panel(pill, IgUI.Glass, 28);
+        var row = pill.gameObject.AddComponent<HorizontalLayoutGroup>();
+        row.padding = new RectOffset(24, 24, 0, 0);
+        row.spacing = 10;
+        row.childAlignment = TextAnchor.MiddleCenter;
+        row.childControlWidth = row.childControlHeight = true;
+        row.childForceExpandWidth = row.childForceExpandHeight = false;
+        var fit = pill.gameObject.AddComponent<ContentSizeFitter>();
+        fit.horizontalFit = ContentSizeFitter.FitMode.PreferredSize;    // grows with the number
 
-        var pill = (RectTransform)new GameObject("Counter", typeof(RectTransform)).transform;
-        pill.SetParent(canvasGO.transform, false);
-        pill.anchorMin = pill.anchorMax = pill.pivot = new Vector2(1, 1);
-        pill.anchoredPosition = new Vector2(-24, -24);
-        pill.sizeDelta = new Vector2(260, 64);
-        var bg = pill.gameObject.AddComponent<Image>();
-        bg.color = new Color(0, 0, 0, 0.6f);
-        bg.raycastTarget = false;                       // display only: never blocks the phones
+        counterText = Piece(pill, "Count", "0", IgUI.SizeStat, IgUI.Text, true);
+        Piece(pill, "Label", "scrolls", IgUI.SizeCaption + 2, IgUI.TextMuted, false);
+    }
 
-        var lr = (RectTransform)new GameObject("Label", typeof(RectTransform)).transform;
-        lr.SetParent(pill, false);
-        lr.anchorMin = Vector2.zero; lr.anchorMax = Vector2.one;
-        lr.offsetMin = lr.offsetMax = Vector2.zero;
-        counterText = lr.gameObject.AddComponent<Text>();
-        counterText.font = font; counterText.fontSize = 26; counterText.alignment = TextAnchor.MiddleCenter;
-        counterText.color = Color.white; counterText.raycastTarget = false;
-        counterText.horizontalOverflow = HorizontalWrapMode.Overflow;
-        counterText.verticalOverflow = VerticalWrapMode.Overflow;
+    static Text Piece(RectTransform parent, string name, string text, int size, Color color, bool bold)
+    {
+        var rt = IgUI.Rect(name, parent);
+        var t = rt.gameObject.AddComponent<Text>();
+        t.font = bold ? IgUI.Bold : IgUI.Regular;
+        t.text = text; t.fontSize = size; t.color = color;
+        t.alignment = TextAnchor.MiddleCenter;
+        t.raycastTarget = false;
+        t.horizontalOverflow = HorizontalWrapMode.Overflow;
+        t.verticalOverflow = VerticalWrapMode.Overflow;
+        return t;
     }
 }

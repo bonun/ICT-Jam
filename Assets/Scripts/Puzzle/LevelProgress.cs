@@ -32,8 +32,50 @@ public class LevelProgress : MonoBehaviour
 
     void Start()
     {
-        puzzles = FindObjectsByType<FeedPuzzle>(FindObjectsInactive.Include);
+        puzzles = System.Array.FindAll(FindObjectsByType<FeedPuzzle>(FindObjectsInactive.Include), p => p.countsForProgress);
+        StyleCounter();
         UpdateCounter();
+    }
+
+    // ---- Instagram-style counter: glass pill, "2/5 feeds fixed", story segments under it ----
+
+    readonly List<Image> segments = new List<Image>();
+
+    // Restyles the scene's counter pill at runtime (works on scenes built before the redesign).
+    void StyleCounter()
+    {
+        if (!counter || !(counter.transform.parent is RectTransform pill)) return;
+        foreach (var o in pill.GetComponents<Outline>()) Destroy(o);
+        IgUI.Panel(pill, IgUI.Glass, 28);
+        pill.sizeDelta = new Vector2(220f, IgUI.HudHeight + 8f);           // fits the gap between the phones
+        pill.anchoredPosition = new Vector2(pill.anchoredPosition.x, -IgUI.HudMargin);
+
+        var label = (RectTransform)counter.transform;
+        label.anchorMin = new Vector2(0, 0.38f); label.anchorMax = Vector2.one;
+        label.offsetMin = label.offsetMax = Vector2.zero;
+        counter.fontSize = 20;
+        counter.color = IgUI.Text;
+        if (IgUI.Bold) { counter.font = IgUI.Bold; counter.fontStyle = FontStyle.Normal; }
+
+        // One thin bar per feed, like the story progress bars at the top of Instagram stories.
+        var bar = IgUI.Rect("Segments", pill);
+        bar.anchorMin = new Vector2(0, 0); bar.anchorMax = new Vector2(1, 0); bar.pivot = new Vector2(0.5f, 0);
+        bar.offsetMin = new Vector2(20, 12); bar.offsetMax = new Vector2(-20, 16);
+        var row = bar.gameObject.AddComponent<HorizontalLayoutGroup>();
+        row.spacing = 4;
+        row.childControlWidth = row.childControlHeight = true;
+        row.childForceExpandWidth = row.childForceExpandHeight = true;
+        for (int i = 0; i < Total; i++)
+        {
+            var seg = IgUI.Panel(IgUI.Rect("Segment", bar), new Color(1, 1, 1, 0.28f), 2);
+            segments.Add(seg);
+        }
+    }
+
+    void FillSegments()
+    {
+        for (int i = 0; i < segments.Count; i++)
+            if (segments[i]) segments[i].color = i < SolvedCount ? Color.white : new Color(1, 1, 1, 0.28f);
     }
 
     public void Report(FeedPuzzle p)
@@ -57,6 +99,7 @@ public class LevelProgress : MonoBehaviour
     void UpdateCounter()
     {
         if (counter && puzzles != null) counter.text = $"{SolvedCount}/{Total} feeds fixed";
+        FillSegments();
     }
 
     IEnumerator ShowBanner()
