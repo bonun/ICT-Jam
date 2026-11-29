@@ -26898,7 +26898,7 @@ MonoBehaviour:
   comments:
   - user: sweet.tooth
     timeAgo: 3h
-    text: "\u0E01\u0E25\u0E49\u0E27\u0E22\u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E02\u0E2D\u0E07\u0E2B\u0E27\u0E32\u0E19\u0E19\u0E30\u0E25\u0E38\u0E07"
+    text: "\u0E01\u0E25\u0E49\u0E27\u0E22\u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E02\u0E2D\u0E07\u0E2B\u0E27\u0E32\u0E19\u0E19\u0E30\u0E1B\u0E49\u0E32"
     hasImage: 0
     image: {fileID: 0}
     itemId: 
@@ -26923,7 +26923,7 @@ MonoBehaviour:
   sheet: {fileID: 1006417474}
   bigHeart: {fileID: 416164677}
   doubleTapTime: 0.3
-  hintText: "\u0E25\u0E38\u0E07\u0E2D\u0E22\u0E32\u0E01\u0E01\u0E34\u0E19\u0E02\u0E2D\u0E07\u0E2B\u0E27\u0E32\u0E19"
+  hintText: "\u0E1B\u0E49\u0E32\u0E2D\u0E22\u0E32\u0E01\u0E01\u0E34\u0E19\u0E02\u0E2D\u0E07\u0E2B\u0E27\u0E32\u0E19"
   hintFontSize: 34
   hintTextColor: {r: 1, g: 1, b: 1, a: 1}
   hintBarColor: {r: 0, g: 0, b: 0, a: 1}

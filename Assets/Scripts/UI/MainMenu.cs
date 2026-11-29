@@ -8,9 +8,12 @@ using UnityEngine.Video;
 
 /// <summary>
 /// Main menu over the intro video, which waits frozen on the "Huss Huss Huss" phone screen.
-/// Two buttons:
+/// Bottom-centre stack:
+///   @username   : the name on the online scroll leaderboard (saved in PlayerPrefs).
 ///   START : the buttons fade away, the video plays on once to its end (with sound), then the
-///           screen fades to black, the game loads and fades in (SceneFader).
+///           screen fades to black, the game loads and fades in (SceneFader). Level 1 loading
+///           starts a leaderboard run (RunTracker).
+///   LEADERBOARD : the live board (LeaderboardPanel).
 ///   EXIT  : fade to black and quit (no cutscene). In WebGL a page can't close itself, so
 ///           there EXIT is hidden.
 /// START is focused on open, so keyboard (Enter/Space), mouse and gamepad (South button) all work
@@ -134,7 +137,8 @@ public class MainMenu : MonoBehaviour
 
     void StartGame()
     {
-        if (stage != Stage.Holding || SceneFader.Busy) return;
+        if (stage != Stage.Holding || SceneFader.Busy || LeaderboardPanel.IsOpen) return;
+        SaveName();                                  // the run is sent under this name (RunTracker)
         stage = Stage.Playing;
         playStarted = Time.unscaledTime;
         StartCoroutine(FadeMenuAway());
@@ -143,6 +147,74 @@ public class MainMenu : MonoBehaviour
         if (videoFailed || !video || !video.isPrepared) { Leave(); return; }
         video.SetDirectAudioMute(0, false);          // START was a click, so browsers allow sound
         video.Play();
+    }
+
+    void OpenBoard()
+    {
+        if (stage != Stage.Holding || SceneFader.Busy) return;
+        SaveName();
+        LeaderboardPanel.Open(FocusStart);
+    }
+
+    // ------------------------------------------------------------------ username
+
+    InputField nameField;
+
+    void SaveName()
+    {
+        if (!nameField) return;
+        LeaderboardClient.PlayerName = nameField.text;              // too short / empty: keeps the old one
+        nameField.text = LeaderboardClient.PlayerName;
+    }
+
+    // Glass pill: a muted "@" then the name. ASCII letters, digits, _ and . only (also what the
+    // server accepts; Thai IME input doesn't work in WebGL text fields anyway). Saved on end edit.
+    InputField NameField(RectTransform rt)
+    {
+        var bg = IgUI.Panel(rt, new Color(0, 0, 0, 0.55f), 28, raycast: true);
+        var at = IgUI.Label(rt, "@", IgUI.SizeBody + 2, IgUI.TextMuted, true, TextAnchor.MiddleLeft, "At");
+        ((RectTransform)at.transform).offsetMin = new Vector2(26, 0);
+
+        var area = IgUI.Rect("Text Area", rt);
+        area.anchorMin = Vector2.zero; area.anchorMax = Vector2.one;
+        area.offsetMin = new Vector2(56, 0); area.offsetMax = new Vector2(-24, 0);
+        var text = Field(area, "Text", IgUI.Text, true);
+        var placeholder = Field(area, "Placeholder", IgUI.TextMuted, false);
+        placeholder.text = "username";
+
+        var f = rt.gameObject.AddComponent<InputField>();
+        f.targetGraphic = bg;
+        f.textComponent = text;
+        f.placeholder = placeholder;
+        f.characterLimit = 16;
+        f.lineType = InputField.LineType.SingleLine;
+        f.caretColor = Color.white;
+        f.selectionColor = new Color(1f, 1f, 1f, 0.25f);
+        f.onValidateInput = (s, i, c) => LeaderboardClient.IsNameChar(c) ? c : '\0';
+        f.text = LeaderboardClient.PlayerName;
+        f.onEndEdit.AddListener(_ => SaveName());
+        var c2 = f.colors; c2.highlightedColor = new Color(0.9f, 0.9f, 0.9f); c2.selectedColor = Color.white; f.colors = c2;
+
+        // Focus ring like the buttons (keyboard / gamepad).
+        var ring = rt.gameObject.AddComponent<Outline>();
+        ring.effectColor = Color.white;
+        ring.effectDistance = new Vector2(3, -3);
+        rt.gameObject.AddComponent<MenuFocusRing>();
+        return f;
+    }
+
+    static Text Field(RectTransform parent, string name, Color color, bool bold)
+    {
+        var rt = IgUI.Stretch(IgUI.Rect(name, parent));
+        var t = rt.gameObject.AddComponent<Text>();
+        t.font = bold ? IgUI.Bold : IgUI.Regular;
+        t.fontSize = IgUI.SizeBody + 2;
+        t.color = color;
+        t.alignment = TextAnchor.MiddleLeft;
+        t.supportRichText = false;
+        t.raycastTarget = false;
+        t.horizontalOverflow = HorizontalWrapMode.Overflow;
+        return t;
     }
 
     void ExitGame()
@@ -214,15 +286,18 @@ public class MainMenu : MonoBehaviour
 
         // Menu stack, bottom-centre of the safe area: primary START (IG gradient) on top, secondary
         // EXIT under it. One centre line, 16 apart.
-        var column = IgUI.Place(IgUI.Rect("Menu", safeRect), new Vector2(0.5f, 0), new Vector2(0, 72), new Vector2(420, 164));
+        var column = IgUI.Place(IgUI.Rect("Menu", safeRect), new Vector2(0.5f, 0), new Vector2(0, 72), new Vector2(420, 340));
         float y = 0f;
         Button exit = null;
 #if !UNITY_WEBGL || UNITY_EDITOR
         exit = IgUI.Button(Item(column, "Exit", ref y, 64, 16, 360), "EXIT", IgUI.Style.Secondary, ExitGame, 26);
         exit.gameObject.AddComponent<MenuButtonMotion>();
 #endif
+        // LEADERBOARD: secondary, between START and EXIT.
+        var board = IgUI.Button(Item(column, "Leaderboard", ref y, 64, 16, 360), "LEADERBOARD", IgUI.Style.Secondary, OpenBoard, 26);
+        board.gameObject.AddComponent<MenuButtonMotion>();
         // Halo behind START: the same gradient, larger and soft, breathing (idle motion).
-        var startRow = Item(column, "Start", ref y, 84, 0);
+        var startRow = Item(column, "Start", ref y, 84, 22);
         halo = IgUI.Place(IgUI.Rect("Halo", column), new Vector2(0.5f, 0), startRow.anchoredPosition, startRow.sizeDelta);
         halo.pivot = new Vector2(0.5f, 0.5f);
         halo.SetSiblingIndex(startRow.GetSiblingIndex());
@@ -232,12 +307,19 @@ public class MainMenu : MonoBehaviour
         startButton = IgUI.Button(startRow, "START", IgUI.Style.Gradient, StartGame, 36);
         startButton.gameObject.AddComponent<MenuButtonMotion>().breathe = true;
 
-        // Gamepad / keyboard: straight up-down between the two buttons.
-        if (exit)
-        {
-            startButton.navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnDown = exit, selectOnUp = exit };
-            exit.navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnUp = startButton, selectOnDown = startButton };
-        }
+        // "@username" for the leaderboard, on top of the stack.
+        nameField = NameField(Item(column, "Username", ref y, 56, 0, 360));
+
+        // Gamepad / keyboard: straight up-down through the stack, wrapping.
+        var stack = new List<Selectable> { nameField, startButton, board };
+        if (exit) stack.Add(exit);
+        for (int i = 0; i < stack.Count; i++)
+            stack[i].navigation = new Navigation
+            {
+                mode = Navigation.Mode.Explicit,
+                selectOnUp = stack[(i - 1 + stack.Count) % stack.Count],
+                selectOnDown = stack[(i + 1) % stack.Count],
+            };
 
         // Entrance order: top to bottom (START, then EXIT).
         entrance.Clear();

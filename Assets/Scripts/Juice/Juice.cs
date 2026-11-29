@@ -265,12 +265,18 @@ public class Juice : MonoBehaviour
         });
     }
 
-    /// <summary>The reel settled on a new post.</summary>
-    public static void PageLanded(PhoneScreen phone)
+    /// <summary>The reel settled on a new post. flickSpeed = how hard it was flicked (units/s, 0 =
+    /// keyboard / slow drag): a harder flick lands louder and, past HardFlick, with a little bump.
+    /// The pitch climbs with the scroll streak (ScrollStreak).</summary>
+    public static void PageLanded(PhoneScreen phone, float flickSpeed = 0f)
     {
         if (!Instance || !phone) return;
-        Sfx.Play("tick", 1.05f, 0.45f);
+        float k = Mathf.Clamp01(flickSpeed / 6000f);
+        Sfx.Play("tick", 1.05f * ScrollStreak.TickPitch, 0.45f + 0.35f * k);
+        if (flickSpeed > HardFlick) Shake(phone, 0.08f);
     }
+
+    const float HardFlick = 2500f;
 
     /// <summary>Released past the first/last post: small directional boing + thud.</summary>
     public static void EdgeBoing(PhoneScreen phone, float dir)

@@ -472,7 +472,7 @@ public static class PhoneSceneBuilder
         new Level("MrBid", new Color(0.35f, 0.55f, 0.30f))
         {
             id = "mrbid", user = "mr.bid", likes = 1_000_000, comments = 2, shares = 99_000,
-            hint = "เธออยากกินของหวานอะไรนะ?",
+            hint = "ป้าอยากกินของหวาน",
             caption = "วันนี้ฉันกำลังจะเริ่มงดการกินของหวาน เลยคิดจะลองกินกล้วย แต่มันไม่เป็นตาแซ่บเลย หรือว่าไว้ค่อยเริ่มวันอื่นดี.. #Mrบิด #ผมแจกเงินล้านดอลล่า #Feastable",
             pictureLabel = "MR. บิด\nsad banana", solvedLabel = "FEASTABLES!",
             // The banana rests over her mouth as in the team's example (image box 40,508 382x148) and
@@ -480,7 +480,7 @@ public static class PhoneSceneBuilder
             restItems = new[] { new RestItem("banana", new Vector2(-23.5f, -65.5f), new Vector2(382, 166)) },
             puzzle = new Puzzle { accepts = "chocolate", blockedBy = "banana", pos = new Vector2(-23.5f, -65.5f), size = new Vector2(360, 220), hint = "mouth", consume = true,
                                   hintSize = new Vector2(300, 128) },
-            thread = new[] { C("sweet.tooth", "3h", "กล้วยไม่ใช่ของหวานนะลุง"), C("Skibidi.Dop", "1h", "Feastables when?") },
+            thread = new[] { C("sweet.tooth", "3h", "กล้วยไม่ใช่ของหวานนะป้า"), C("Skibidi.Dop", "1h", "Feastables when?") },
         },
         new Level("Cinema", new Color(0.10f, 0.10f, 0.10f))
         {

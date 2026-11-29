@@ -138,6 +138,7 @@ public class PhoneScreen : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndD
     public float caMax = 0.1f;
 
     float velocity, lastDragY, lastDragTime;
+    float releaseSpeed;                                          // the flick that started this landing
     bool landing;
     Canvas rootCanvas;
 
@@ -175,7 +176,8 @@ public class PhoneScreen : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndD
             if (landing && Mathf.Abs(y - target) < 3f && Mathf.Abs(velocity) < 40f)
             {
                 landing = false;
-                Juice.PageLanded(this);
+                Juice.PageLanded(this, releaseSpeed);
+                releaseSpeed = 0f;
             }
         }
 
@@ -273,6 +275,7 @@ public class PhoneScreen : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndD
         float max = (PageCount - 1) * Height;
         if (!Loops && (scroll < -8f || scroll > max + 8f)) Juice.EdgeBoing(this, scroll < 0f ? -1f : 1f);
 
+        releaseSpeed = Mathf.Abs(velocity);                                     // landing tick weight
         if (dy > Height * swipeThreshold || speed > flickSpeed) Next();          // swipe up -> next
         else if (dy < -Height * swipeThreshold || speed < -flickSpeed) Previous(); // swipe down -> back
         velocity = Mathf.Clamp(velocity, -4000f, 4000f);                        // the spring takes it from here
