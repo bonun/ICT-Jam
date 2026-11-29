@@ -64,7 +64,7 @@ public class FeedPost : MonoBehaviour, IPointerClickHandler
     [Tooltip("Space left and right of the bar. 0 = the full screen width.")]
     public float hintSideMargin = 0f;
 
-    // Defaults (Tools > Fill Level 1 Hint Texts also applies them to existing posts).
+    // Defaults (Tools > Fill Hint Texts (open level) also applies them to existing posts).
     public const int HintFontSize = 34;
     public const float HintHeight = 64f;
     [Tooltip("Made at runtime if empty.")]
@@ -225,6 +225,7 @@ public class FeedPost : MonoBehaviour, IPointerClickHandler
         lrt.anchorMin = Vector2.zero; lrt.anchorMax = Vector2.one;
         lrt.offsetMin = new Vector2(12, 0); lrt.offsetMax = new Vector2(-12, 0);
         var t = label.AddComponent<Text>();
+        ThaiTextFix.Apply(t);                                       // ที่ เกี่ยว ปู่: marks placed right
         // The post's bold font (Prompt-Bold) if it uses one, else its regular font in fake bold.
         Font regular = null, bold = null;
         foreach (var other in GetComponentsInChildren<Text>(true))

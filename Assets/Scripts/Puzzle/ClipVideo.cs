@@ -21,6 +21,9 @@ public class ClipVideo : MonoBehaviour
 
     public float startDelay = 0.8f;                 // let the scene fade in first
     public float volume = 1f;
+    [Tooltip("Extra loudness on top of volume (2.5 = about +8 dB), soft-clipped so peaks don't crackle. " +
+             "Not in WebGL (video sound there can't go past 100%).")]
+    public float gain = 2.5f;
 
     public RenderTexture Texture { get; private set; }
     /// <summary>A frame of the clip has been drawn (until then the posts show their poster picture).</summary>
@@ -57,9 +60,20 @@ public class ClipVideo : MonoBehaviour
         player.skipOnDrop = true;
         player.renderMode = VideoRenderMode.RenderTexture;
         player.targetTexture = Texture;
-        player.audioOutputMode = VideoAudioOutputMode.Direct;
         player.controlledAudioTrackCount = 1;
         player.EnableAudioTrack(0, true);
+#if UNITY_WEBGL && !UNITY_EDITOR
+        player.audioOutputMode = VideoAudioOutputMode.Direct;            // the only mode WebGL plays
+#else
+        // Through an AudioSource so the sound can be boosted past 100% (ClipGain). AudioSource
+        // volume already follows AudioListener.volume (the Settings slider).
+        source = gameObject.AddComponent<AudioSource>();
+        source.playOnAwake = false;
+        source.spatialBlend = 0f;
+        boost = gameObject.AddComponent<ClipGain>();
+        player.audioOutputMode = VideoAudioOutputMode.AudioSource;
+        player.SetTargetAudioSource(0, source);
+#endif
         player.loopPointReached += _ => finished = true;
         player.errorReceived += (_, msg) => { failed = true; Debug.LogWarning("Clip video: " + msg); };
         player.Prepare();
@@ -143,8 +157,16 @@ public class ClipVideo : MonoBehaviour
         if (player.isPlaying && player.time > 0.05f) HasFrame = true;
         // Leaving the level (SceneFader silences everything): stop the clip too.
         if (AudioListener.pause && player.isPlaying) player.Pause();
-        player.SetDirectAudioVolume(0, volume * AudioListener.volume);
+        if (source)
+        {
+            source.volume = Mathf.Clamp01(volume);
+            if (boost) boost.gain = Mathf.Max(0f, gain);
+        }
+        else player.SetDirectAudioVolume(0, volume * AudioListener.volume);
     }
+
+    AudioSource source;
+    ClipGain boost;
 
     void OnDestroy()
     {

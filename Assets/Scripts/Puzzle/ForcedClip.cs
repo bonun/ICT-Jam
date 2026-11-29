@@ -15,6 +15,9 @@ public class ForcedClip : MonoBehaviour
     [Tooltip("This post's half of the clip, laid over the picture (the picture is its poster).")]
     public RawImage screen;
     public Font font;
+    [Tooltip("Extra countdown pill under the header while the clip must be watched. Off: the post's " +
+             "hint bar (FeedPost > Hint Text) already says it, and the two would overlap.")]
+    public bool showWatchLabel = false;
     [TextArea] public string watchText = "ดูคลิปหลักฐานให้จบก่อน";
 
     /// <summary>The forced first watch is over (FeedPost: the post can count as done).</summary>
@@ -31,7 +34,7 @@ public class ForcedClip : MonoBehaviour
         phone = GetComponentInParent<PhoneScreen>();
         clip = ClipVideo.Get(videoFile);
         if (screen) { screen.texture = clip.Texture; screen.enabled = false; }
-        MakeLabel();
+        if (showWatchLabel) MakeLabel();
         if (!phone) return;
         phone.onPageChanged.AddListener(_ => clip.PageChanged(this));
         clip.Register(this);
@@ -70,6 +73,7 @@ public class ForcedClip : MonoBehaviour
         trt.anchorMin = Vector2.zero; trt.anchorMax = Vector2.one;
         trt.offsetMin = trt.offsetMax = Vector2.zero;
         label = tgo.AddComponent<Text>();
+        ThaiTextFix.Apply(label);
         label.font = font ? font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         label.fontSize = 24;
         label.alignment = TextAnchor.MiddleCenter; label.color = Color.white; label.raycastTarget = false;

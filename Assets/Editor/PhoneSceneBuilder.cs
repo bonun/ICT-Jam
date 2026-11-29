@@ -52,17 +52,22 @@ public static class PhoneSceneBuilder
     [MenuItem("Tools/Build Level 3 Scene")]
     public static void BuildLevel3Scene() => BuildFeedScene(Level3ScenePath, Level3LeftFeeds(), Level3RightFeeds());
 
-    /// <summary>Writes the Level 1 hint texts (Level.hint) into the FeedPosts of the OPEN scene, matched
-    /// by username, without rebuilding it (keeps hand edits). Undoable; save the scene after.
+    /// <summary>Writes the hint texts (Level.hint, every level) into the FeedPosts of the OPEN scene,
+    /// matched by the post's object name (BrainRot, FireBeat, GuDon...), without rebuilding it (keeps
+    /// hand edits). Works in LevelGameScene, Level2Scene and Level3Scene. Undoable; save the scene after.
     /// Change a text afterwards on each post's FeedPost > Hint Text.</summary>
-    [MenuItem("Tools/Fill Level 1 Hint Texts")]
-    public static void FillLevel1Hints()
+    [MenuItem("Tools/Fill Hint Texts (open level)")]
+    public static void FillHintTexts()
     {
-        var byUser = LeftFeeds().Concat(RightFeeds()).Where(l => l.hint != null).ToDictionary(l => l.user, l => l.hint);
+        var all = LeftFeeds().Concat(RightFeeds()).Concat(Level2LeftFeeds()).Concat(Level2RightFeeds())
+                             .Concat(Level3LeftFeeds()).Concat(Level3RightFeeds());
+        var byName = new Dictionary<string, string>();
+        foreach (var l in all)
+            if (l.hint != null && !byName.ContainsKey(l.name)) byName[l.name] = l.hint;
         int n = 0;
         foreach (var post in Object.FindObjectsByType<FeedPost>(FindObjectsInactive.Include))
         {
-            if (!byUser.TryGetValue(post.username, out var hint)) continue;
+            if (!byName.TryGetValue(post.gameObject.name, out var hint)) continue;
             Undo.RecordObject(post, "Fill hint text");
             post.hintText = hint;
             // The hint bar look: big bold text on a solid black bar across the whole screen.
@@ -75,7 +80,7 @@ public static class PhoneSceneBuilder
             n++;
         }
         if (n > 0) EditorSceneManager.MarkSceneDirty(UnityEngine.SceneManagement.SceneManager.GetActiveScene());
-        Debug.Log($"Hint texts set on {n} posts" + (n == 0 ? " (open LevelGameScene first)" : ": save the scene to keep them."));
+        Debug.Log($"Hint texts set on {n} posts" + (n == 0 ? " (open a level scene first)" : ": save the scene to keep them."));
     }
 
     static void BuildFeedScene(string scenePath, Level[] leftFeeds, Level[] rightFeeds)
@@ -363,7 +368,7 @@ public static class PhoneSceneBuilder
         new Level("Hero", new Color(0.74f, 0.71f, 0.90f))
         {
             id = "hero", user = "astra.hero", likes = 9_999, comments = 2, shares = 77_000,
-            hint = "ปุ่มหัวใจหายไปไหน",
+            hint = "กดใจให้หน่อยครับ",
             caption = "ขวัญใจของชาวเมืองดาว Astra กำลังอ่อนแอจากปีศาจหนูยักษ์ ช่วยกันกดส่งแรงใจแก่ฮีโร่ของเรา #SaveTheWorld #ข่าวเด็ด #ชัวร์ก่อนแชร์",
             pictureLabel = "THE STRONGEST ONE\nvs\nBIG BAD RAT", solvedLabel = "Nah, I'd win.",
             // The glasses pop in worn on his face, placed from the team's mockup (lens centres at
@@ -404,6 +409,7 @@ public static class PhoneSceneBuilder
         new Level("Neuron", new Color(0.93f, 0.93f, 0.93f))
         {
             id = "neuron", user = "monke.zone", likes = 420_000, comments = 2, shares = 12_000,
+            hint = "จานว่าง ซีซ่าอยากกินอะไร?",
             caption = "อุ๊ ๆๆ อ๊ะ ๆๆๆ (ซีซ่าหิว ซีซ่าอยากกินเจ้าก้อนสีเหลือง) #Banana #monke",
             pictureLabel = "NEURON ACTIVATION\nempty plate", solvedLabel = "NEURON\nACTIVATED",
             // The red banana outline on the plate (neuron.png, image box 187,28 137x311) is the hint.
@@ -414,6 +420,7 @@ public static class PhoneSceneBuilder
         new Level("FireBeat", new Color(0.30f, 0.32f, 0.36f))
         {
             id = "firebeat", user = "piano.legacy", likes = 230_000, comments = 2, shares = 18_000,
+            hint = "ใครจะมานั่งเล่นเปียโนตัวนี้?",
             caption = "เปียโนเก่าที่เป็นมรดกของปู่ อยากให้เขาเล่นเหมือนกับวันวานจัง #BestOST #Thisfireslap",
             pictureLabel = "FIRE BEAT\nnobody plays", solvedLabel = "THIS FIRE SLAPS",
             // The white pianist silhouette on the stool (firebeat.png, image box 39,521 131x249) is the
@@ -425,6 +432,7 @@ public static class PhoneSceneBuilder
         new Level("LightOut", new Color(0.02f, 0.02f, 0.03f))
         {
             id = "lightout", user = "dark.mode.th", likes = 66_600, comments = 2, shares = 1_300,
+            hint = "มืดจัง ต้องหาไฟฉายมาส่อง",
             caption = "ไม่เห็นอะไรเลยโคตรจะมืดมาก มันเหมือนมีบางอย่างซ่อนหรอ?? #Darkmode #LightOut",
             pictureLabel = "LIGHT OUT\ntoo dark", solvedLabel = "AAAAAH",
             // The white flashlight silhouette at the bottom (lightout.png, image box 213,775 109x257) is
@@ -437,6 +445,7 @@ public static class PhoneSceneBuilder
         new Level("Youtuber", new Color(0.05f, 0.05f, 0.05f))
         {
             id = "youtuber", user = "react.andy", likes = 310_000, comments = 2, shares = 21_000,
+            hint = "ครึ่งล่างว่างเปล่า แมวหายไปไหน?",
             caption = "แมวตัวนี้ช่างน่ารักตะมุตะมิเหลือเกิน! แต่ว่ามันหายไปไหนนะ คงอาจเดินซนไปที่อื่นละมั้ง #cat #reaction #awwwww",
             pictureLabel = "REACTION\nthe cat is gone", solvedLabel = "awww!",
             // Evil Larry fills the black half of the short (youtuber.png, image y 463-1031); the hint
@@ -448,6 +457,7 @@ public static class PhoneSceneBuilder
         new Level("Heaven", new Color(0.84f, 0.89f, 0.94f))
         {
             id = "heaven", user = "made.in.heaven", likes = 140_000, comments = 2, shares = 6_600,
+            hint = "ประตูมิติยังไม่เปิด ขาดถังน้ำ",
             caption = "ในเช้าก่อนรุ่งสาง ฉันจะต้องรีบหาถังน้ำเพื่อประกอบพิธีกรรมอันศักดิ์สิทธิ์ เพื่อเปิดประตูแก่ท่านผู้นั้น #Minecraft #AetherPortal #WaterBucket",
             pictureLabel = "สวรรค์ชั้นลวง\nwaiting for water", solvedLabel = "THE PORTAL OPENS",
             // The water goes in the glowstone frame (heaven.png: the sky in it, image x 133-250 beside her hair, y 400-733).
@@ -462,6 +472,7 @@ public static class PhoneSceneBuilder
         new Level("MrBid", new Color(0.35f, 0.55f, 0.30f))
         {
             id = "mrbid", user = "mr.bid", likes = 1_000_000, comments = 2, shares = 99_000,
+            hint = "เธออยากกินของหวานอะไรนะ?",
             caption = "วันนี้ฉันกำลังจะเริ่มงดการกินของหวาน เลยคิดจะลองกินกล้วย แต่มันไม่เป็นตาแซ่บเลย หรือว่าไว้ค่อยเริ่มวันอื่นดี.. #Mrบิด #ผมแจกเงินล้านดอลล่า #Feastable",
             pictureLabel = "MR. บิด\nsad banana", solvedLabel = "FEASTABLES!",
             // The banana rests over her mouth as in the team's example (image box 40,508 382x148) and
@@ -474,6 +485,7 @@ public static class PhoneSceneBuilder
         new Level("Cinema", new Color(0.10f, 0.10f, 0.10f))
         {
             id = "cinema", user = "abs.cinema", likes = 1_000_000, comments = 2, shares = 100_000,
+            hint = "นักเปียโนในหนังเรื่องนี้คือใคร?",
             caption = "ABSOLUTE CINEMA เป็นหนังเกี่ยวกับนักเปียโนที่ดีที่สุดเลย 100% Rotten Tomato, 10/10 IMDB #AbsCinema #100RttnTomato #10IMDB",
             pictureLabel = "ABSOLUTE CINEMA", solvedLabel = "ABSOLUTE NOTHING",
             // The man is the team's cut-out of this very picture (image box 0,379 508x475), laid exactly
@@ -486,6 +498,7 @@ public static class PhoneSceneBuilder
         new Level("ThisIsFine", new Color(0.95f, 0.75f, 0.30f))
         {
             id = "thisisfine", user = "its.okay", likes = 88_000, comments = 2, shares = 5_500,
+            hint = "บ้านนี้หนาวไป ช่วยหาไฟมาเพิ่ม",
             caption = "รู้สึกว่าบ้านหลังนี้ขาดความอบอุ่น ช่วยหาไฟมาเติมหน่อยดิ #Itsokay #Fire",
             pictureLabel = "THIS IS FINE\ntoo cold", solvedLabel = "This is fine.",
             // The flashlight lies on the table (the cloth's top, image y 540+); the fire goes on the
@@ -498,6 +511,7 @@ public static class PhoneSceneBuilder
         new Level("DeadInternet", new Color(0.10f, 0.10f, 0.11f))
         {
             id = "deadinternet", user = "the.dead.internet", likes = 2_300, comments = 2, shares = 404,
+            hint = "ลองเปิดดูในคอมเม้นท์สิ",
             caption = "หากบอกว่าเน็ตเดี๋ยวนี้มีแต่เมื่อ 10 ปีก่อนคงขำกัน แต่ตอนนี้คงต้องคิดใหม่ มันจะมีคนจริงๆ หรอที่เม้นท์อะไรไม่รู้จับความไม่ได้แบบนี้มา! #deadinternettheory #ai",
             thread = new[] { C("the-dead-internet-theory", "9mo", "Some more videos now... Go and have a look at them!", false, 999, "evilLarry"),
                              C("Deadaccountt0", "1y", "They do not even know what sybau is yet") },
@@ -505,6 +519,7 @@ public static class PhoneSceneBuilder
         new Level("Flashbang", new Color(0.91f, 0.93f, 0.95f))
         {
             id = "flashbang", user = "scout.main", likes = 77_000, comments = 2, shares = 3_300,
+            hint = "ระวังแสงวาบ!",
             caption = "คำเตือนระวังแสงวาบขณะเล่นหน้าจอโทรศัพท์ #fyp",
             pictureLabel = "FLASHBANG\nout!", solvedLabel = "MY EYES",
             // Gag: every time you scroll to it, 1 s later the whole screen flashes white, its sound
@@ -538,6 +553,7 @@ public static class PhoneSceneBuilder
         new Level("Evidence", new Color(0.05f, 0.05f, 0.05f))
         {
             id = "evidence", user = "fun.discord", likes = 12_000, comments = 2, shares = 300,
+            hint = "ดูคลิปหลักฐานให้จบก่อน",
             caption = "หลักฐานการขออนุญาตการใช้งานภาพของจารย์เอี่ยว #Discord #IRL",
             forcedClip = true,
             startItems = new[] { ("snack", new Vector2(-200, 40)) },
@@ -546,6 +562,7 @@ public static class PhoneSceneBuilder
         new Level("EiaoF", new Color(0.20f, 0.08f, 0.30f))
         {
             id = "eiaof", user = "ajarn.eiao", likes = 6_900, comments = 2, shares = 100,
+            hint = "จารย์รอตรวจงานอยู่",
             caption = "วันนี้รอแจก F ให้นักศึกษา #ตรวจงาน #F",
             pictureLabel = "จารย์เอี่ยว\nรอการตรวจ", solvedLabel = "F",
             // Two hidden snacks: top-left in the purple flames, and low on his legs.
@@ -565,6 +582,7 @@ public static class PhoneSceneBuilder
         new Level("Evidence2", new Color(0.05f, 0.05f, 0.05f))
         {
             id = "evidence2", user = "i.fun", likes = 9_800, comments = 2, shares = 250,
+            hint = "ดูคลิปหลักฐานให้จบก่อน",
             caption = "คอลขออนุญาตจารย์เอี่ยวแล้วนะ ใช้ภาพได้ครับ #Discord #IRL",
             forcedClip = true, clipHalf = 1,
             thread = new[] { C("ajarn.eiao", "1h", "อนุญาตครับ 555"), C("Skibidi.Dop", "30m", "คลิปเดียวกันแต่อีกฝั่ง") },
@@ -572,6 +590,7 @@ public static class PhoneSceneBuilder
         new Level("GuDon", new Color(0.85f, 0.88f, 0.90f))
         {
             id = "gudon", user = "i.fun", likes = 45_000, comments = 2, shares = 1_200,
+            hint = "งานผมได้เกรดอะไรครับ?",
             caption = "เสร็จAssignment อาจารย์เอี่ยว งานนี้ทำเสร็จเร็วมาก #Assignment #Coding101",
             pictureLabel = "กูโดนเกรียน", solvedLabel = "F!",
             // Step 1: his exam lies on the post, low on his right shoulder. Steps 4-5: the F exam comes
@@ -585,6 +604,7 @@ public static class PhoneSceneBuilder
         new Level("Sakamoto", new Color(0.60f, 0.75f, 0.80f))
         {
             id = "sakamoto", user = "eiao.archive", likes = 50_000, comments = 2, shares = 2_000,
+            hint = "หาขนมมาให้ครบ 5 ชิ้น",
             caption = "ภาพร่างเก่าของ จารย์เอี่ยว #Darkmode #Light Out",
             pictureLabel = "REAL LIFE", solvedLabel = "Anime",
             // Five snacks, each eaten on drop (count on the spot); the fifth turns him back.

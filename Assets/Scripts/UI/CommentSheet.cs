@@ -252,6 +252,7 @@ public class CommentSheet : MonoBehaviour
     {
         var rt = New(name, parent);
         var t = rt.gameObject.AddComponent<Text>();
+        ThaiTextFix.Apply(t);                                   // tone marks clear of upper vowels
         t.font = font; t.fontSize = size; t.color = color; t.text = text;
         t.supportRichText = true; t.raycastTarget = false;
         t.lineSpacing = FeedLayout.ThaiLineSpacing;           // room for Thai tone marks

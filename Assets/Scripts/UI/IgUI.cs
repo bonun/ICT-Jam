@@ -233,6 +233,7 @@ public static class IgUI
     {
         var rt = Stretch(Rect(name, parent));
         var t = rt.gameObject.AddComponent<Text>();
+        ThaiTextFix.Apply(t);
         t.font = isBold ? Bold : Regular;
         t.text = text; t.fontSize = size; t.color = color; t.alignment = align;
         t.raycastTarget = false;
