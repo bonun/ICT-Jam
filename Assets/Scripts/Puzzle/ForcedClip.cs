@@ -1,142 +1,80 @@
-using System.Collections;
 using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>
-/// คลิปหลักฐาน (Level 3): a clip you are made to watch. The first time its post is on screen, both
-/// phones stop scrolling for <see cref="duration"/> seconds and the OTHER phone turns to TV static
-/// ("จอซ่า") with a NO SIGNAL label; then everything is released. Items can still be dragged.
+/// คลิปหลักฐาน (Level 3): a post that plays the evidence clip, one per phone. Each shows its own
+/// half of the shared video (ClipVideo): the left phone one person, the right phone the other,
+/// in sync, with the sound once. Entering the level, both phones are locked until the clip has
+/// played to the end ("watch it to the end" label with a countdown); after that it plays again
+/// from the start every time a phone scrolls to it, and you can scroll away at any time.
 /// Not a puzzle: it doesn't count toward "feeds fixed".
 /// </summary>
 public class ForcedClip : MonoBehaviour
 {
-    public float duration = 7f;
-    [Tooltip("Wait before it starts (lets the scene fade in / the post land).")]
-    public float startDelay = 0.8f;
+    public string videoFile = "level3_clip.mp4";
+    [Tooltip("This post's half of the clip, laid over the picture (the picture is its poster).")]
+    public RawImage screen;
     public Font font;
-    [TextArea] public string staticText = "NO SIGNAL\nดูคลิปหลักฐานให้จบก่อน";
+    [TextArea] public string watchText = "ดูคลิปหลักฐานให้จบก่อน";
 
+    /// <summary>The forced first watch is over (FeedPost: the post can count as done).</summary>
     public bool Played { get; private set; }
+    public bool Showing => phone && phone.CurrentPage == transform;
 
-    PhoneScreen phone, other;
-    RawImage noise;
-    Texture2D tex;
+    PhoneScreen phone;
+    ClipVideo clip;
+    GameObject pill;
     Text label;
-
-    bool Showing => phone && phone.CurrentPage == transform;
-    static bool NoFlash => Juice.Instance && Juice.Instance.reduceFlash;
 
     void Start()
     {
         phone = GetComponentInParent<PhoneScreen>();
+        clip = ClipVideo.Get(videoFile);
+        if (screen) { screen.texture = clip.Texture; screen.enabled = false; }
+        MakeLabel();
         if (!phone) return;
-        foreach (var p in FindObjectsByType<PhoneScreen>(FindObjectsInactive.Exclude))
-            if (p != phone) other = p;
-        phone.onPageChanged.AddListener(_ => TryPlay());
-        TryPlay();
+        phone.onPageChanged.AddListener(_ => clip.PageChanged(this));
+        clip.Register(this);
     }
 
-    void TryPlay()
+    void Update()
     {
-        if (!Played && Showing) StartCoroutine(Play());
+        if (screen && !screen.enabled && clip && clip.HasFrame) screen.enabled = true;
+        if (!pill) return;
+        bool on = clip && !clip.IntroDone && clip.IntroLeft > 0f;
+        if (pill.activeSelf != on) pill.SetActive(on);
+        if (on) label.text = $"{watchText}  {Mathf.CeilToInt(clip.IntroLeft)}";
     }
 
-    IEnumerator Play()
+    public void OnIntroDone()
     {
         Played = true;
-        yield return new WaitForSecondsRealtime(startDelay);
-        if (other) MakeStatic(other.Rect);
-
-        float t = 0f, nextNoise = 0f, nextBuzz = 0f;
-        while (t < duration)
-        {
-            phone.Locked = true;                                  // re-asserted: the comment sheet also sets it
-            if (other) other.Locked = true;
-            t += Time.unscaledDeltaTime;
-            if (noise && Time.unscaledTime >= nextNoise)
-            {
-                Shuffle();
-                nextNoise = Time.unscaledTime + (NoFlash ? 0.25f : 0.04f);
-            }
-            if (Time.unscaledTime >= nextBuzz)
-            {
-                Sfx.Play("buzz", Random.Range(0.7f, 0.9f), 0.12f);
-                nextBuzz = Time.unscaledTime + 0.5f;
-            }
-            if (label) label.text = staticText + $"\n{Mathf.CeilToInt(duration - t)}";
-            yield return null;
-        }
-
-        Release(phone);
-        if (other) Release(other);
-        if (noise)
-        {
-            var g = noise.gameObject.AddComponent<CanvasGroup>();
-            for (float e = 0; e < 0.35f; e += Time.unscaledDeltaTime)
-            {
-                g.alpha = 1f - e / 0.35f;
-                yield return null;
-            }
-            Destroy(noise.gameObject);
-        }
-        if (tex) Destroy(tex);
-        if (other) Juice.PageLanded(other);                       // a little "back on" tick
+        if (pill) Destroy(pill);
     }
 
-    // Unlock, unless that phone's comment sheet is open (it keeps its own lock).
-    static void Release(PhoneScreen p)
+    // Small dark pill under the Reels header: why the feed won't scroll yet.
+    void MakeLabel()
     {
-        var sheet = p.GetComponentInChildren<CommentSheet>();
-        p.Locked = sheet && sheet.IsOpen;
-    }
-
-    void MakeStatic(RectTransform screen)
-    {
-        var go = new GameObject("Static", typeof(RectTransform));
+        var go = new GameObject("WatchToTheEnd", typeof(RectTransform));
         var rt = (RectTransform)go.transform;
-        rt.SetParent(screen, false);
-        rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
-        rt.offsetMin = rt.offsetMax = Vector2.zero;
-        rt.SetAsLastSibling();
-        noise = go.AddComponent<RawImage>();
-        noise.raycastTarget = true;                               // the static screen takes no taps
-        tex = new Texture2D(96, 192, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Repeat };
-        noise.texture = tex;
-        noise.color = NoFlash ? new Color(0.6f, 0.6f, 0.6f) : Color.white;
-        Shuffle();
-
-        var lgo = new GameObject("NoSignal", typeof(RectTransform));
-        var lrt = (RectTransform)lgo.transform;
-        lrt.SetParent(rt, false);
-        lrt.anchorMin = lrt.anchorMax = new Vector2(0.5f, 0.5f);
-        lrt.sizeDelta = new Vector2(440, 200);
-        var bg = lgo.AddComponent<Image>();
-        bg.color = new Color(0, 0, 0, 0.75f);
+        rt.SetParent(transform, false);
+        rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(0.5f, 1f);
+        rt.anchoredPosition = new Vector2(0, -118);
+        rt.sizeDelta = new Vector2(400, 52);
+        var bg = go.AddComponent<Image>();
+        bg.color = new Color(0, 0, 0, 0.65f);
         bg.raycastTarget = false;
         var tgo = new GameObject("Text", typeof(RectTransform));
         var trt = (RectTransform)tgo.transform;
-        trt.SetParent(lrt, false);
+        trt.SetParent(rt, false);
         trt.anchorMin = Vector2.zero; trt.anchorMax = Vector2.one;
         trt.offsetMin = trt.offsetMax = Vector2.zero;
         label = tgo.AddComponent<Text>();
         label.font = font ? font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        label.fontSize = 28; label.fontStyle = FontStyle.Bold;
+        label.fontSize = 24;
         label.alignment = TextAnchor.MiddleCenter; label.color = Color.white; label.raycastTarget = false;
         label.horizontalOverflow = HorizontalWrapMode.Overflow; label.verticalOverflow = VerticalWrapMode.Overflow;
-    }
-
-    // New grey snow, plus a random scroll so it never looks still.
-    void Shuffle()
-    {
-        if (!tex) return;
-        var px = new Color32[tex.width * tex.height];
-        for (int i = 0; i < px.Length; i++)
-        {
-            byte v = (byte)Random.Range(0, 256);
-            px[i] = new Color32(v, v, v, 255);
-        }
-        tex.SetPixels32(px);
-        tex.Apply(false);
-        noise.uvRect = new Rect(Random.value, Random.value, 1f, 1f);
+        pill = go;
+        pill.SetActive(false);
     }
 }

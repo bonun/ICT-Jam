@@ -10,6 +10,7 @@ using UnityEngine.UI;
 /// opens a modal card over a dimmed screen:
 ///   header      : "Settings" + close
 ///   Sound volume: slider (AudioListener.volume, every sound), remembered between visits
+///   Music volume: slider (GameMusic, the background song only), remembered too
 ///   Phone light : switch (ScreenGlow.LightOn), remembered too
 ///   actions     : Retry, Main Menu, Exit Game (red), as an Instagram action list.
 ///                 In a level Main Menu / Exit play the exit cutscene; on the menu only Exit shows.
@@ -25,7 +26,7 @@ public class SettingsMenu : MonoBehaviour
 
     GameObject panel;
     RectTransform card;
-    Text valueText;
+    Text valueText, musicText;
     Slider volume;
     Selectable first;
     bool inLevel;
@@ -88,6 +89,12 @@ public class SettingsMenu : MonoBehaviour
         AudioListener.volume = v;
         SaveVolume(v);
         if (valueText) valueText.text = Mathf.RoundToInt(v * 100f) + "%";
+    }
+
+    void SetMusic(float v)
+    {
+        GameMusic.Volume = v;
+        if (musicText) musicText.text = Mathf.RoundToInt(v * 100f) + "%";
     }
 
     void Toggle()
@@ -201,6 +208,20 @@ public class SettingsMenu : MonoBehaviour
         SetVolume(volume.value);
         volume.onValueChanged.AddListener(SetVolume);
 
+        // Music volume: the background song only (GameMusic), same layout.
+        var mus = Row(card, "Music", 104);
+        var ml = IgUI.Label(mus, "Music volume", IgUI.SizeBody, IgUI.Text, false, TextAnchor.UpperLeft);
+        Inset((RectTransform)ml.transform, Pad, 20);
+        musicText = IgUI.Label(mus, "", IgUI.SizeBody, IgUI.TextMuted, false, TextAnchor.UpperRight);
+        Inset((RectTransform)musicText.transform, Pad, 20);
+        var musicRt = IgUI.Rect("Slider", mus);
+        musicRt.anchorMin = new Vector2(0, 0); musicRt.anchorMax = new Vector2(1, 0); musicRt.pivot = new Vector2(0.5f, 0);
+        musicRt.offsetMin = new Vector2(Pad, 18); musicRt.offsetMax = new Vector2(-Pad, 50);
+        var music = MakeSlider(musicRt);
+        music.value = GameMusic.Volume;
+        SetMusic(music.value);
+        music.onValueChanged.AddListener(SetMusic);
+
         // Phone light: label left, Instagram switch right.
         var light = Row(card, "PhoneLight", RowH);
         var ll = IgUI.Label(light, "Phone light", IgUI.SizeBody, IgUI.Text, false, TextAnchor.MiddleLeft);
@@ -209,7 +230,7 @@ public class SettingsMenu : MonoBehaviour
         Separator(card);
 
         // Actions, Instagram action-list style: centred text rows, destructive one in red.
-        var actions = new System.Collections.Generic.List<Selectable> { volume, sw };
+        var actions = new System.Collections.Generic.List<Selectable> { volume, music, sw };
         if (inLevel)
         {
             actions.Add(IgUI.Button(Row(card, "Retry", ActionH), "Retry", IgUI.Style.Plain, Retry, IgUI.SizeBody));

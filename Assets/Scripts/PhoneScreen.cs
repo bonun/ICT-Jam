@@ -113,6 +113,10 @@ public class PhoneScreen : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndD
         step += delta;
         LastStep = delta > 0 ? 1 : -1;
         landing = true;                                          // tick when the reel settles there
+        // "Huss" on every scroll to another post (Assets/Resources/Sfx/scroll.ogg). One-shots from
+        // the Sfx voice pool: a fast flick through several posts plays one each, overlapping, and
+        // never cuts the one before short.
+        Sfx.Play("scroll", Random.Range(0.96f, 1.04f), 1f);
         onPageChanged?.Invoke(CurrentIndex);
     }
 

@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.UI;
@@ -31,6 +31,8 @@ public class FeedPuzzle : MonoBehaviour
     [Tooltip("Gag post: 'solves' by itself the first time it is scrolled into view (Flashbang).")]
     public bool solveOnView;
     public float viewDelay = 0.7f;
+    [Tooltip("Gag post: back to its 'before' look whenever it leaves the screen, so it goes off again every time it is scrolled to (Flashbang).")]
+    public bool replayOnView;
     [Tooltip("Counts toward 'x/y feeds fixed'. Off for gag posts.")]
     public bool countsForProgress = true;
 
@@ -52,11 +54,24 @@ public class FeedPuzzle : MonoBehaviour
 
     public UnityEvent onSolved = new UnityEvent();
     public bool Solved { get; private set; }
+    /// <summary>Time.unscaledTime when it was (last) solved.</summary>
+    public float SolvedAt { get; private set; }
+
+    Sprite beforePicture;
 
     void Awake()
     {
         if (target) target.onAccepted.AddListener(OnItemPlaced);
-        if (solveWhenTaken) solveWhenTaken.onLeftOrigin += _ => Solve();
+        beforePicture = picture ? picture.sprite : null;
+        if (solveWhenTaken)
+        {
+            solveWhenTaken.onLeftOrigin += _ => Solve();
+            // A cut-out lying over its own picture (the ABSOLUTE CINEMA man): lifting it shows the
+            // picture without it right away (no double); flying back puts the old picture back.
+            // It is only solved once it lands somewhere else.
+            solveWhenTaken.onPickedUp += _ => { if (!Solved && picture && solvedPicture) picture.sprite = solvedPicture; };
+            solveWhenTaken.onReturned += _ => { if (!Solved && picture && beforePicture) picture.sprite = beforePicture; };
+        }
         if (reward) reward.gameObject.SetActive(false);
     }
 
@@ -67,16 +82,35 @@ public class FeedPuzzle : MonoBehaviour
         if (!solveOnView) return;
         phone = GetComponentInParent<PhoneScreen>();
         if (!phone) return;
-        phone.onPageChanged.AddListener(_ => { if (Showing) StartCoroutine(SolveWhenSeen()); });
-        if (Showing) StartCoroutine(SolveWhenSeen());
+        phone.onPageChanged.AddListener(_ => OnPageChanged());
+        if (Showing) viewing = StartCoroutine(SolveWhenSeen());
     }
 
     bool Showing => phone && phone.CurrentPage == transform;
+    Coroutine viewing;
+
+    void OnPageChanged()
+    {
+        if (viewing != null) { StopCoroutine(viewing); viewing = null; }
+        if (Showing) viewing = StartCoroutine(SolveWhenSeen());
+        else if (replayOnView && Solved) ResetToBefore();         // ready to go off again next time
+    }
 
     IEnumerator SolveWhenSeen()
     {
         yield return new WaitForSecondsRealtime(viewDelay);        // let it land and be read first
+        viewing = null;
         if (Showing) Solve();
+    }
+
+    // Gag replay: the 'before' picture again (only for posts that don't count toward progress).
+    void ResetToBefore()
+    {
+        if (countsForProgress) return;
+        Solved = false;
+        if (picture && beforePicture) picture.sprite = beforePicture;
+        Set(showOnSolve, false);
+        Set(hideOnSolve, true);
     }
 
     void OnItemPlaced()
@@ -95,6 +129,7 @@ public class FeedPuzzle : MonoBehaviour
     {
         if (Solved) return;
         Solved = true;
+        SolvedAt = Time.unscaledTime;
         var progress = LevelProgress.Instance;
         int index = progress ? progress.SolvedCount : 0;
         bool finale = countsForProgress && progress && index + 1 >= progress.Total;
@@ -105,14 +140,16 @@ public class FeedPuzzle : MonoBehaviour
     IEnumerator SolveRoutine(int index, bool finale)
     {
         var at = target ? target.Rect : (RectTransform)transform;
-        yield return new WaitForSecondsRealtime(0.12f);
         if (flashbang)
         {
-            // White-out: exposure blown up, then a slow recovery (Spike scales it down under Reduce flash).
+            // White-out right away, with the post's own sound (FeedSound starts it as Solved flips):
+            // exposure blown up and the whole screen white, then a slow recovery.
             FeelPost.Spike(FeelPost.Ch.Exposure, 4f, 1.1f);
-            Sfx.Play("thud", 0.6f, 1f);
-            Sfx.Play("chime", 2f, 0.8f);
+            FlashOverlay.Play();
+            var own = GetComponent<PostSound>();
+            if (!own || !own.after) { Sfx.Play("thud", 0.6f, 1f); Sfx.Play("chime", 2f, 0.8f); }   // no sound of its own
         }
+        yield return new WaitForSecondsRealtime(0.12f);
         Juice.Solved(at, index, finale);
         yield return new WaitForSecondsRealtime(0.04f);          // inside the glitch: swap unseen
         if (picture && solvedPicture) picture.sprite = solvedPicture;

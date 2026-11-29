@@ -138,6 +138,7 @@ public class MainMenu : MonoBehaviour
         stage = Stage.Playing;
         playStarted = Time.unscaledTime;
         StartCoroutine(FadeMenuAway());
+        GameMusic.FadeOut();                         // the menu song gives way to the intro video's sound
 
         if (videoFailed || !video || !video.isPrepared) { Leave(); return; }
         video.SetDirectAudioMute(0, false);          // START was a click, so browsers allow sound

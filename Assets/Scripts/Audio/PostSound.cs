@@ -9,4 +9,6 @@ public class PostSound : MonoBehaviour
 {
     public AudioClip before;
     public AudioClip after;
+    [Tooltip("Off: each sound plays once and then stays quiet (Flashbang: its bang plays once per visit).")]
+    public bool loop = true;
 }

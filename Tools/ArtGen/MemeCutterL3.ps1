@@ -1,6 +1,10 @@
 # Level 3: cuts the images out of the Level 3 design slides (Tools/ArtGen/slides/*.jpg) and builds
 # the feed pictures and item stickers. Real images only (no drawn shapes).
 #
+# SUPERSEDED: the team's own Level 3 art is imported with ImportArtL3.ps1 (the posts are now
+# evidence / eiaof on the left, evidence2 / gudon / sakamoto on the right). Running this script
+# (without -Out) overwrites the team's art with these slide cuts.
+#
 #   powershell -ExecutionPolicy Bypass -File Tools/ArtGen/MemeCutterL3.ps1 -Preview
 #   ... -Out <folder>   writes everything to <folder> instead (for trying crops)
 #

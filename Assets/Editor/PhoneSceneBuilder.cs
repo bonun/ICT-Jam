@@ -41,7 +41,7 @@ public static class PhoneSceneBuilder
     [MenuItem("Tools/Build Level Game Scene")]
     public static void BuildLevelGameScene() => BuildFeedScene(LevelScenePath, LeftFeeds(), RightFeeds());
 
-    /// <summary>Level 2 (Tools/ArtGen/MemeCutterL2.ps1 art): ten posts, five per phone (see
+    /// <summary>Level 2 (the team's art, Tools/ArtGen/ImportArtL2.ps1): ten posts, five per phone (see
     /// Level2LeftFeeds / Level2RightFeeds). Comes after LevelGameScene in the build order, so the
     /// level-clear "Next" button leads here.</summary>
     [MenuItem("Tools/Build Level 2 Scene")]
@@ -188,12 +188,26 @@ public static class PhoneSceneBuilder
         public string id;
         public string pictureLabel, solvedLabel;          // placeholder text until the art is in
         public (string id, Vector2 pos)[] startItems = new (string, Vector2)[0];
+        // Start items that rest bigger than they are carried, at their place in the picture.
+        public RestItem[] restItems = new RestItem[0];
         public Puzzle puzzle;
         public Decal[] decals = new Decal[0];             // text on the picture (Unity Text, stays sharp)
         public bool forcedClip;                           // Level 3 evidence clip: must be watched (ForcedClip)
+        public int clipHalf;                              // which half of the side-by-side clip: 0 left person, 1 right person
         public string hint;                               // hint bar at the top of the post (FeedPost.hintText)
+        public bool soundOnSolveOnce;                     // no sound before; <id>_after.ogg plays once when solved
 
         public Level(string n, Color p, params (string, Color)[] i) { name = n; picture = p; items = i; }
+    }
+
+    /// <summary>A start item resting at its size in the picture (MR. บิด's banana, from the team's
+    /// example). Picked up, it eases to its catalog size. onPicture: it lies on the picture itself,
+    /// so it rides the slow "video" zoom and casts no shadow: a cut-out laid exactly over its own
+    /// picture (the ABSOLUTE CINEMA man).</summary>
+    class RestItem
+    {
+        public string id; public Vector2 pos, size; public bool onPicture;
+        public RestItem(string id, Vector2 pos, Vector2 size, bool onPicture = false) { this.id = id; this.pos = pos; this.size = size; this.onPicture = onPicture; }
     }
 
     class Puzzle
@@ -217,6 +231,8 @@ public static class PhoneSceneBuilder
         public string takeToSolve;            // start item id: solved as soon as it is taken off the post (Flashbang)
         public bool flashbang;                // white-out flash when solved
         public bool solveOnView;              // gag: goes off the first time the post is scrolled to
+        public bool replayOnView;             // gag: back to 'before' when scrolled away, goes off again each visit
+        public float viewDelay;               // seconds on screen before a solveOnView gag goes off (0 = default)
         public bool notCounted;               // not part of "x/y feeds fixed"
         public int needed = 1;                // how many of the item it takes (Sakamoto: 5 snacks)
     }
@@ -269,19 +285,19 @@ public static class PhoneSceneBuilder
             D("heart", "หัวใจ\nHeart", new Color(0.90f, 0.20f, 0.30f), 100, 90),
             D("glasses", "แว่นตา\nGlasses", new Color(0.40f, 0.32f, 0.80f), 170, 66),
             D("mug", "ถ้วยแก้ว\nGlass mug", new Color(0.55f, 0.72f, 0.80f), 140, 110),
-            // Level 2 (Tools/ArtGen/MemeCutterL2.ps1 cuts them from the design slides).
-            D("banana", "กล้วย\nBanana", new Color(0.95f, 0.82f, 0.25f), 80, 128),
-            D("chocolate", "ช็อกโกแลต\nChocolate", new Color(0.40f, 0.25f, 0.15f), 102, 130),
-            D("flashlight", "ไฟฉาย\nFlashlight", new Color(0.15f, 0.15f, 0.17f), 174, 108),
-            D("bucket_empty", "ถังเปล่า\nEmpty bucket", new Color(0.60f, 0.60f, 0.62f), 96, 111),
-            D("bucket_water", "ถังน้ำ\nWater bucket", new Color(0.30f, 0.45f, 0.90f), 96, 111),
-            D("pianist", "นักเปียโน\nPianist", new Color(0.30f, 0.25f, 0.22f), 104, 135),
-            D("fire", "ไฟ\nFire", new Color(1.00f, 0.60f, 0.15f), 100, 140),
-            D("evilLarry", "แมว Evil Larry", new Color(0.15f, 0.12f, 0.18f), 140, 141),
+            // Level 2: the team's art (Tools/ArtGen/ImportArtL2.ps1); sizes follow each PNG's aspect.
+            D("banana", "กล้วย\nBanana", new Color(0.95f, 0.82f, 0.25f), 180, 78),
+            D("chocolate", "ช็อกโกแลต\nChocolate", new Color(0.40f, 0.25f, 0.15f), 200, 85),
+            D("flashlight", "ไฟฉาย\nFlashlight", new Color(0.15f, 0.15f, 0.17f), 174, 94),
+            D("bucket_empty", "ถังเปล่า\nEmpty bucket", new Color(0.60f, 0.60f, 0.62f), 112, 111),
+            D("bucket_water", "ถังน้ำ\nWater bucket", new Color(0.30f, 0.45f, 0.90f), 112, 111),
+            D("pianist", "นักเปียโน\nPianist", new Color(0.30f, 0.25f, 0.22f), 180, 168),
+            D("fire", "ไฟ\nFire", new Color(1.00f, 0.60f, 0.15f), 116, 150),
+            D("evilLarry", "แมว Evil Larry", new Color(0.15f, 0.12f, 0.18f), 150, 151),
             // Level 3 (Tools/ArtGen/MemeCutterL3.ps1).
             D("exam", "งานไอฝุ่น\nExam", new Color(0.95f, 0.95f, 0.95f), 100, 144),
-            D("exam_f", "งานที่ได้ F\nExam (F)", new Color(0.95f, 0.30f, 0.30f), 100, 140),
-            D("snack", "ขนม\nSnack", new Color(0.40f, 0.25f, 0.15f), 72, 92),
+            D("exam_f", "งานที่ได้ F\nExam (F)", new Color(0.95f, 0.30f, 0.30f), 118, 149),   // team art (ImportArtL3.ps1)
+            D("snack", "ขนม\nSnack", new Color(0.40f, 0.25f, 0.15f), 120, 51),              // the blue chocolate bar
         };
     }
 
@@ -358,16 +374,18 @@ public static class PhoneSceneBuilder
         },
     };
 
-    // ---- Level 2 (design slides: Tools/ArtGen/slides, cut by MemeCutterL2.ps1) ----
+    // ---- Level 2 (the team's art, imported by name with Tools/ArtGen/ImportArtL2.ps1; the design
+    //      slides cut by MemeCutterL2.ps1 were the first pass) ----
     // Right phone: MR. บิด, Absolute Cinema, This is fine, Dead Internet Theory, Flashbang
     // Left phone : Neuron Activation, Fire Beat, Light Out, Youtuber Reaction, สวรรค์ชั้นลวง
-    //   MR. บิด      : banana in his hand; take it away, then give him the chocolate
+    //   MR. บิด      : banana over her mouth; take it away, then give her the chocolate
     //   Neuron       : chocolate GIF in comments; needs the banana on the plate
-    //   Cinema       : the pianist sits on the post; taking him = ABSOLUTE NOTHING (solved).
-    //                  The pool meme in its comments turns the empty bucket into a water bucket.
+    //   Cinema       : the ABSOLUTE CINEMA man (the "pianist") lies over his picture; taking him =
+    //                  ABSOLUTE NOTHING (solved). The pool meme in its comments turns the empty
+    //                  bucket into a water bucket.
     //   Fire Beat    : needs the pianist -> gives the fire
     //   This is fine : flashlight on the table; needs the fire
-    //   Light Out    : needs the flashlight -> the baby wears the empty bucket (reward)
+    //   Light Out    : needs the flashlight -> the ghost wears the empty bucket (reward)
     //   Heaven       : needs the water bucket
     //   Dead Internet: Evil Larry GIF in comments (no puzzle)
     //   Youtuber     : needs Evil Larry
@@ -388,8 +406,9 @@ public static class PhoneSceneBuilder
             id = "neuron", user = "monke.zone", likes = 420_000, comments = 2, shares = 12_000,
             caption = "อุ๊ ๆๆ อ๊ะ ๆๆๆ (ซีซ่าหิว ซีซ่าอยากกินเจ้าก้อนสีเหลือง) #Banana #monke",
             pictureLabel = "NEURON ACTIVATION\nempty plate", solvedLabel = "NEURON\nACTIVATED",
-            puzzle = new Puzzle { accepts = "banana", pos = new Vector2(0, 196), size = new Vector2(330, 150), hint = "plate", consume = true,
-                                  hintSize = new Vector2(96, 154) },
+            // The red banana outline on the plate (neuron.png, image box 187,28 137x311) is the hint.
+            puzzle = new Puzzle { accepts = "banana", pos = new Vector2(1, 333), size = new Vector2(210, 340), hint = "plate", consume = true,
+                                  noHint = true },
             thread = new[] { C("choco.holic", "3h", "ลองให้ช็อกโกแลตแทนดิ", false, 8, "chocolate"), C("Skibidi.Dop", "1h", "อุ๊ อุ๊ อ๊ะ อ๊ะ") },
         },
         new Level("FireBeat", new Color(0.30f, 0.32f, 0.36f))
@@ -397,9 +416,10 @@ public static class PhoneSceneBuilder
             id = "firebeat", user = "piano.legacy", likes = 230_000, comments = 2, shares = 18_000,
             caption = "เปียโนเก่าที่เป็นมรดกของปู่ อยากให้เขาเล่นเหมือนกับวันวานจัง #BestOST #Thisfireslap",
             pictureLabel = "FIRE BEAT\nnobody plays", solvedLabel = "THIS FIRE SLAPS",
-            // The fire shows up once he plays: take it to This is fine.
-            puzzle = new Puzzle { accepts = "pianist", pos = new Vector2(68, -11), size = new Vector2(170, 280), hint = "stool", consume = true,
-                                  reward = "fire", rewardPos = new Vector2(-120, 60) },
+            // The white pianist silhouette on the stool (firebeat.png, image box 39,521 131x249) is the
+            // hint. The fire shows up on the burning piano once he plays: take it to This is fine.
+            puzzle = new Puzzle { accepts = "pianist", pos = new Vector2(-150, -129), size = new Vector2(170, 280), hint = "stool", consume = true,
+                                  noHint = true, reward = "fire", rewardPos = new Vector2(140, 60) },
             thread = new[] { C("grandpa.keys", "6h", "ปู่หายไปไหนน้า... ไปเล่นหนังอยู่หรือเปล่า"), C("Skibidi.Dop", "2h", "#Thisfireslap") },
         },
         new Level("LightOut", new Color(0.02f, 0.02f, 0.03f))
@@ -407,9 +427,11 @@ public static class PhoneSceneBuilder
             id = "lightout", user = "dark.mode.th", likes = 66_600, comments = 2, shares = 1_300,
             caption = "ไม่เห็นอะไรเลยโคตรจะมืดมาก มันเหมือนมีบางอย่างซ่อนหรอ?? #Darkmode #LightOut",
             pictureLabel = "LIGHT OUT\ntoo dark", solvedLabel = "AAAAAH",
-            // The baby wears the empty bucket on its head (lightout_solved.png, smudged out of the picture).
-            puzzle = new Puzzle { accepts = "flashlight", pos = new Vector2(0, 160), size = new Vector2(240, 260), hint = "face", consume = true,
-                                  reward = "bucket_empty", rewardPos = new Vector2(3, 178), rewardSize = new Vector2(125, 106) },
+            // The white flashlight silhouette at the bottom (lightout.png, image box 213,775 109x257) is
+            // the hint. Lit, the ghost wears the empty bucket over the white scribble on its head
+            // (lightout_solved.png, image box 155,39 205x201).
+            puzzle = new Puzzle { accepts = "flashlight", pos = new Vector2(10, -330), size = new Vector2(240, 400), hint = "flashlight", consume = true,
+                                  noHint = true, reward = "bucket_empty", rewardPos = new Vector2(3, 377), rewardSize = new Vector2(212, 210) },
             thread = new[] { C("this.is.fine", "5h", "ไฟฉายบนโต๊ะบ้านฉันยืมไปก่อนได้"), C("mint.cat", "2h", "เปิดไฟหน่อยได้มั้ย 555") },
         },
         new Level("Youtuber", new Color(0.05f, 0.05f, 0.05f))
@@ -417,9 +439,10 @@ public static class PhoneSceneBuilder
             id = "youtuber", user = "react.andy", likes = 310_000, comments = 2, shares = 21_000,
             caption = "แมวตัวนี้ช่างน่ารักตะมุตะมิเหลือเกิน! แต่ว่ามันหายไปไหนนะ คงอาจเดินซนไปที่อื่นละมั้ง #cat #reaction #awwwww",
             pictureLabel = "REACTION\nthe cat is gone", solvedLabel = "awww!",
-            // Evil Larry fills the black half of the short (youtuber_solved.png).
-            puzzle = new Puzzle { accepts = "evilLarry", pos = new Vector2(0, -60), size = new Vector2(300, 300), hint = "cat", consume = true,
-                                  hintSize = new Vector2(240, 242) },
+            // Evil Larry fills the black half of the short (youtuber.png, image y 463-1031); the hint
+            // sits in the part above the caption.
+            puzzle = new Puzzle { accepts = "evilLarry", pos = new Vector2(0, -150), size = new Vector2(460, 440), hint = "cat", consume = true,
+                                  hintPos = new Vector2(0, -110), hintSize = new Vector2(250, 251) },
             thread = new[] { C("cat.lover", "4h", "เห็นแมวไปโผล่ในคอมเม้นคลิป Dead Internet"), C("Skibidi.Dop", "1h", "awwwwww") },
         },
         new Level("Heaven", new Color(0.84f, 0.89f, 0.94f))
@@ -427,7 +450,9 @@ public static class PhoneSceneBuilder
             id = "heaven", user = "made.in.heaven", likes = 140_000, comments = 2, shares = 6_600,
             caption = "ในเช้าก่อนรุ่งสาง ฉันจะต้องรีบหาถังน้ำเพื่อประกอบพิธีกรรมอันศักดิ์สิทธิ์ เพื่อเปิดประตูแก่ท่านผู้นั้น #Minecraft #AetherPortal #WaterBucket",
             pictureLabel = "สวรรค์ชั้นลวง\nwaiting for water", solvedLabel = "THE PORTAL OPENS",
-            puzzle = new Puzzle { accepts = "bucket_water", pos = new Vector2(120, 150), size = new Vector2(150, 150), hint = "hand", consume = true },
+            // The water goes in the glowstone frame (heaven.png: the sky in it, image x 133-250 beside her hair, y 400-733).
+            puzzle = new Puzzle { accepts = "bucket_water", pos = new Vector2(-63, -50), size = new Vector2(220, 340), hint = "portal", consume = true,
+                                  hintSize = new Vector2(140, 139) },
             thread = new[] { C("steve.mc", "4h", "ถังน้ำต้องเต็มนะ ถังเปล่าไม่ได้"), C("Skibidi.Dop", "1h", "Made in Heaven!!") },
         },
     };
@@ -439,9 +464,11 @@ public static class PhoneSceneBuilder
             id = "mrbid", user = "mr.bid", likes = 1_000_000, comments = 2, shares = 99_000,
             caption = "วันนี้ฉันกำลังจะเริ่มงดการกินของหวาน เลยคิดจะลองกินกล้วย แต่มันไม่เป็นตาแซ่บเลย หรือว่าไว้ค่อยเริ่มวันอื่นดี.. #Mrบิด #ผมแจกเงินล้านดอลล่า #Feastable",
             pictureLabel = "MR. บิด\nsad banana", solvedLabel = "FEASTABLES!",
-            startItems = new[] { ("banana", new Vector2(10, 23)) },
-            // The banana sits on the spot: it has to go before the chocolate can.
-            puzzle = new Puzzle { accepts = "chocolate", blockedBy = "banana", pos = new Vector2(10, 23), size = new Vector2(160, 160), hint = "hand", consume = true },
+            // The banana rests over her mouth as in the team's example (image box 40,508 382x148) and
+            // sits on the spot: it has to go before the chocolate can.
+            restItems = new[] { new RestItem("banana", new Vector2(-23.5f, -65.5f), new Vector2(382, 166)) },
+            puzzle = new Puzzle { accepts = "chocolate", blockedBy = "banana", pos = new Vector2(-23.5f, -65.5f), size = new Vector2(360, 220), hint = "mouth", consume = true,
+                                  hintSize = new Vector2(300, 128) },
             thread = new[] { C("sweet.tooth", "3h", "กล้วยไม่ใช่ของหวานนะลุง"), C("Skibidi.Dop", "1h", "Feastables when?") },
         },
         new Level("Cinema", new Color(0.10f, 0.10f, 0.10f))
@@ -449,8 +476,9 @@ public static class PhoneSceneBuilder
             id = "cinema", user = "abs.cinema", likes = 1_000_000, comments = 2, shares = 100_000,
             caption = "ABSOLUTE CINEMA เป็นหนังเกี่ยวกับนักเปียโนที่ดีที่สุดเลย 100% Rotten Tomato, 10/10 IMDB #AbsCinema #100RttnTomato #10IMDB",
             pictureLabel = "ABSOLUTE CINEMA", solvedLabel = "ABSOLUTE NOTHING",
-            startItems = new[] { ("pianist", new Vector2(0, 40)) },
-            // Taking the pianist away leaves ABSOLUTE NOTHING.
+            // The man is the team's cut-out of this very picture (image box 0,379 508x475), laid exactly
+            // over it: taking him away leaves ABSOLUTE NOTHING. He is the pianist Fire Beat needs.
+            restItems = new[] { new RestItem("pianist", new Vector2(0, -100.5f), new Vector2(508, 475), onPicture: true) },
             puzzle = new Puzzle { takeToSolve = "pianist" },
             thread = new[] { CI("movie.critic", "3h", "Action Movie ตอนดูหนังเรื่องนี้:", "cinema_pool", 54, "bucket_empty", "bucket_water"),
                              C("Skibidi.Dop", "1h", "Cinema.") },
@@ -460,8 +488,11 @@ public static class PhoneSceneBuilder
             id = "thisisfine", user = "its.okay", likes = 88_000, comments = 2, shares = 5_500,
             caption = "รู้สึกว่าบ้านหลังนี้ขาดความอบอุ่น ช่วยหาไฟมาเติมหน่อยดิ #Itsokay #Fire",
             pictureLabel = "THIS IS FINE\ntoo cold", solvedLabel = "This is fine.",
-            startItems = new[] { ("flashlight", new Vector2(160, -74)) },
-            puzzle = new Puzzle { accepts = "fire", pos = new Vector2(-150, -20), size = new Vector2(200, 300), hint = "room", consume = true },
+            // The flashlight lies on the table (the cloth's top, image y 540+); the fire goes on the
+            // chair and floor, where thisisfine_solved.png burns.
+            startItems = new[] { ("flashlight", new Vector2(130, -54)) },
+            puzzle = new Puzzle { accepts = "fire", pos = new Vector2(-104, -150), size = new Vector2(300, 420), hint = "room", consume = true,
+                                  hintPos = new Vector2(-104, -184), hintSize = new Vector2(130, 168) },
             thread = new[] { C("cold.dog", "2h", "หนาวจนขนลุก"), C("Skibidi.Dop", "1h", "ไฟอยู่ที่เปียโนริมทะเลนะ") },
         },
         new Level("DeadInternet", new Color(0.10f, 0.10f, 0.11f))
@@ -476,25 +507,31 @@ public static class PhoneSceneBuilder
             id = "flashbang", user = "scout.main", likes = 77_000, comments = 2, shares = 3_300,
             caption = "คำเตือนระวังแสงวาบขณะเล่นหน้าจอโทรศัพท์ #fyp",
             pictureLabel = "FLASHBANG\nout!", solvedLabel = "MY EYES",
-            // Gag: goes off by itself the first time you scroll to it. Not a feed to fix.
-            puzzle = new Puzzle { solveOnView = true, flashbang = true, notCounted = true },
+            // Gag: every time you scroll to it, 1 s later the whole screen flashes white, its sound
+            // (Right_5) plays once from the start and the picture turns to the after one. Silent
+            // before that. Not a feed to fix.
+            soundOnSolveOnce = true,
+            puzzle = new Puzzle { solveOnView = true, replayOnView = true, viewDelay = 1f, flashbang = true, notCounted = true },
             thread = new[] { C("cs.player", "2h", "FLASH OUT!!"), C("mint.cat", "1h", "ตาบอดไปแล้ว") },
         },
     };
 
     // ---- Level 3 (design slides: Tools/ArtGen/slides, cut by MemeCutterL3.ps1) ----
-    // Left phone : คลิปหลักฐาน (forced clip), ไอฝุ่น (Class ซ้อน)
-    // Right phone: จารย์เอี่ยว ตรวจงาน, ภาพเก่าจารย์เอี่ยว (Sakamoto)
-    //   คลิปหลักฐาน: must be watched; while it plays nothing scrolls and the right phone is static
+    // Art: the team's (Tools/ArtGen/ImportArtL3.ps1); MemeCutterL3.ps1's slide cuts were the first pass.
+    // Left phone : คลิปหลักฐาน (forced clip, left person), จารย์เอี่ยว F (eiaof: grades the exam)
+    // Right phone: คลิปหลักฐาน (forced clip, right person), กูโดนเกรียน (gudon: the student), SakamoAiew
+    //   คลิปหลักฐาน: the team's call recording, 10-31 s (StreamingAssets/level3_clip.mp4, the two
+    //   people side by side). Both phones start on it, in sync, sound once; nothing scrolls until
+    //   it has played to the end. Afterwards it replays whenever a phone scrolls to it (ClipVideo).
     // The exam flow (team sketch 1-5):
-    //   1 the exam lies on จารย์เอี่ยว's post (right phone)
-    //   2 send it to ไอฝุ่น (left): drop it on his clipboard
-    //   3 he grades it -> the F exam pops out
-    //   4 send the F exam back to จารย์เอี่ยว (right)
-    //   5 he gets his F (laughing/crying picture)
-    //   Sakamoto   : needs 5 snacks (hidden around Level 3) -> back to his old (anime) self
+    //   1 the exam lies on the student's post (right phone, กูโดนเกรียน)
+    //   2 send it to จารย์เอี่ยว (left): drop it on his clipboard
+    //   3 he grades it -> the F exam appears in his hand
+    //   4 send the F exam back to the student (right)
+    //   5 he gets his F (laughing picture)
+    //   Sakamoto   : needs 5 snacks (the blue chocolate bar, hidden around Level 3) -> his anime self
     // Snacks (5, all on the left phone so they cross to Sakamoto): on the clip post, in the clip's
-    // comments, two on ฝุ่น's post, in ฝุ่น's comments.
+    // comments, two on จารย์เอี่ยว's post, in his comments.
 
     static Level[] Level3LeftFeeds() => new[]
     {
@@ -506,32 +543,44 @@ public static class PhoneSceneBuilder
             startItems = new[] { ("snack", new Vector2(-200, 40)) },
             thread = new[] { C("ajarn.eiao", "1h", "อนุญาตครับ 555", false, 99, "snack"), C("Skibidi.Dop", "30m", "หลักฐานชัดเจน") },
         },
-        new Level("Fun", new Color(0.20f, 0.08f, 0.30f))
+        new Level("EiaoF", new Color(0.20f, 0.08f, 0.30f))
         {
-            id = "fun", user = "i.fun", likes = 45_000, comments = 2, shares = 1_200,
-            caption = "เสร็จAssignment อาจารย์เอี่ยว งานนี้ทำเสร็จเร็วมาก #Assignment #Coding101",
-            pictureLabel = "ไอฝุ่น\nClass ซ้อน", solvedLabel = "F",
-            // Two hidden snacks: top-left in the purple flames, and low among the flying papers.
+            id = "eiaof", user = "ajarn.eiao", likes = 6_900, comments = 2, shares = 100,
+            caption = "วันนี้รอแจก F ให้นักศึกษา #ตรวจงาน #F",
+            pictureLabel = "จารย์เอี่ยว\nรอการตรวจ", solvedLabel = "F",
+            // Two hidden snacks: top-left in the purple flames, and low on his legs.
             startItems = new[] { ("snack", new Vector2(-196, 330)), ("snack", new Vector2(-40, -220)) },
-            // Steps 2-3: the exam from จารย์เอี่ยว goes on his clipboard; he grades it -> F exam.
-            puzzle = new Puzzle { accepts = "exam", pos = new Vector2(140, -9), size = new Vector2(200, 160), hint = "clipboard", consume = true,
-                                  reward = "exam_f", rewardPos = new Vector2(40, -150) },
-            thread = new[] { C("classmate.01", "2h", "ส่งเร็วขนาดนี้ ได้ A ชัวร์", false, 3, "snack"), C("ajarn.eiao", "1h", "ส่งงานมาตรวจเลย") },
+            // Steps 2-3: the student's exam goes on his clipboard (eiaof.png, image box ~280,262 145x148);
+            // he grades it -> the F exam, held up in eiaof_solved.png (paper ~55,230 260x230).
+            puzzle = new Puzzle { accepts = "exam", pos = new Vector2(98, 180), size = new Vector2(190, 190), hint = "clipboard", consume = true,
+                                  hintSize = new Vector2(100, 144),
+                                  reward = "exam_f", rewardPos = new Vector2(-69, 171), rewardSize = new Vector2(200, 252) },
+            thread = new[] { C("classmate.01", "2h", "ส่งไปแล้ว รอผลอยู่", false, 3, "snack"), C("i.fun", "1h", "ตรวจให้ผ่านด้วยนะครับ") },
         },
     };
 
     static Level[] Level3RightFeeds() => new[]
     {
-        new Level("Eiao", new Color(0.85f, 0.88f, 0.90f))
+        // The other side of the evidence call: the same clip, the right-hand person.
+        new Level("Evidence2", new Color(0.05f, 0.05f, 0.05f))
         {
-            id = "eiao", user = "ajarn.eiao", likes = 6_900, comments = 2, shares = 100,
-            caption = "วันนี้รอแจก F ให้นักศึกษา # #",
-            pictureLabel = "จารย์เอี่ยว\nรอการตรวจ", solvedLabel = "F!",
-            // Step 1: his exam lies on the post, beside the spot. Steps 4-5: the F exam comes back to
-            // the same spot and he gets his F (eiao_solved.png).
-            startItems = new[] { ("exam", new Vector2(-140, -120)) },
-            puzzle = new Puzzle { accepts = "exam_f", pos = new Vector2(0, -150), size = new Vector2(260, 220), hint = "hands", consume = true },
-            thread = new[] { C("i.fun", "1h", "ส่งงานมาให้ตรวจได้เลย"), C("Skibidi.Dop", "30m", "F แน่นอน") },
+            id = "evidence2", user = "i.fun", likes = 9_800, comments = 2, shares = 250,
+            caption = "คอลขออนุญาตจารย์เอี่ยวแล้วนะ ใช้ภาพได้ครับ #Discord #IRL",
+            forcedClip = true, clipHalf = 1,
+            thread = new[] { C("ajarn.eiao", "1h", "อนุญาตครับ 555"), C("Skibidi.Dop", "30m", "คลิปเดียวกันแต่อีกฝั่ง") },
+        },
+        new Level("GuDon", new Color(0.85f, 0.88f, 0.90f))
+        {
+            id = "gudon", user = "i.fun", likes = 45_000, comments = 2, shares = 1_200,
+            caption = "เสร็จAssignment อาจารย์เอี่ยว งานนี้ทำเสร็จเร็วมาก #Assignment #Coding101",
+            pictureLabel = "กูโดนเกรียน", solvedLabel = "F!",
+            // Step 1: his exam lies on the post, low on his right shoulder. Steps 4-5: the F exam comes
+            // back and he holds it up, laughing (gudon_solved.png: ImportArtL3.ps1 pastes the F paper
+            // low on the left, image box -20,700 261x330, where the hint shows it).
+            startItems = new[] { ("exam", new Vector2(150, -250)) },
+            puzzle = new Puzzle { accepts = "exam_f", pos = new Vector2(-120, -260), size = new Vector2(340, 440), hint = "him", consume = true,
+                                  hintPos = new Vector2(-143.5f, -349), hintSize = new Vector2(261, 330) },
+            thread = new[] { C("ajarn.eiao", "1h", "ส่งงานมาให้ตรวจได้เลย"), C("Skibidi.Dop", "30m", "F แน่นอน") },
         },
         new Level("Sakamoto", new Color(0.60f, 0.75f, 0.80f))
         {
@@ -539,7 +588,9 @@ public static class PhoneSceneBuilder
             caption = "ภาพร่างเก่าของ จารย์เอี่ยว #Darkmode #Light Out",
             pictureLabel = "REAL LIFE", solvedLabel = "Anime",
             // Five snacks, each eaten on drop (count on the spot); the fifth turns him back.
-            puzzle = new Puzzle { accepts = "snack", needed = 5, pos = new Vector2(0, 40), size = new Vector2(300, 320), hint = "snacks", consume = true },
+            // Before: real life in the FRY shirt (sakamoto.png); after: the anime self with cup noodles.
+            puzzle = new Puzzle { accepts = "snack", needed = 5, pos = new Vector2(0, 40), size = new Vector2(300, 320), hint = "snacks", consume = true,
+                                  hintPos = new Vector2(0, -60), hintSize = new Vector2(200, 85) },
             thread = new[] { C("sakamoto.fan", "3h", "ขนมซ่อนอยู่หลายที่เลยนะ ลองหาดู"), C("Skibidi.Dop", "1h", "ร่างเก่าโคตรเท่") },
         },
     };
@@ -783,6 +834,13 @@ public static class PhoneSceneBuilder
             var sound = page.gameObject.AddComponent<PostSound>();
             sound.before = AssetDatabase.LoadAssetAtPath<AudioClip>(FeedAudioDir + lv.id + "_before.ogg");
             sound.after = AssetDatabase.LoadAssetAtPath<AudioClip>(FeedAudioDir + lv.id + "_after.ogg");
+            // Silent until solved, then its sound once (Flashbang: the bang with the white-out).
+            if (lv.soundOnSolveOnce)
+            {
+                if (!sound.after) sound.after = sound.before;
+                sound.before = null;
+                sound.loop = false;
+            }
         }
         post.username = lv.user;
         post.hintText = lv.hint;
@@ -835,12 +893,34 @@ public static class PhoneSceneBuilder
             ((RectTransform)it.transform).anchoredPosition = pos;
             started[itemId] = it;
         }
+        foreach (var r in lv.restItems)
+        {
+            var it = ItemCatalog.Create(catalog.Get(r.id), r.onPicture ? picture : items, art.font, art.circle);
+            var rt = (RectTransform)it.transform;
+            rt.anchoredPosition = r.pos;
+            it.carrySize = rt.sizeDelta;                     // the catalog size, once picked up
+            rt.sizeDelta = r.size;
+            if (r.onPicture && it.visual) it.visual.hideRestShadow = true;
+            started[r.id] = it;
+        }
         if (lv.puzzle != null)
         {
             MakePuzzle(page, items, lv, art, post, pictureImg, pictureLabel, started);
             page.GetComponent<FeedPuzzle>().showOnSolve = solvedDecals.ToArray();
         }
-        if (lv.forcedClip) page.gameObject.AddComponent<ForcedClip>().font = art.fontBold;
+        if (lv.forcedClip)
+        {
+            var fc = page.gameObject.AddComponent<ForcedClip>();
+            fc.font = art.fontBold;
+            // The clip plays over the picture (its poster frame): this phone's half of the
+            // side-by-side video (StreamingAssets/level3_clip.mp4).
+            var vid = Stretch("ClipVideo", picture);
+            var raw = vid.gameObject.AddComponent<RawImage>();
+            raw.raycastTarget = false;
+            raw.uvRect = new Rect(lv.clipHalf * 0.5f, 0f, 0.5f, 1f);
+            raw.enabled = false;
+            fc.screen = raw;
+        }
 
         // 3. Bottom scrim keeps white text readable on any picture.
         var scrim = Place(NewUI("Scrim", page, Vector2.zero, Vector2.zero),
@@ -927,7 +1007,7 @@ public static class PhoneSceneBuilder
         return rt.gameObject;
     }
 
-    // Reels top bar, fixed over the feed: status line, "Reels", camera. Never blocks swipes.
+    // Reels top bar, fixed over the feed: status line, "Reals", camera. Never blocks swipes.
     static void MakeReelsChrome(RectTransform screen, Art art)
     {
         var chrome = Stretch("ReelsChrome", screen);
@@ -951,7 +1031,7 @@ public static class PhoneSceneBuilder
 
         var title = Place(NewUI("Title", chrome, Vector2.zero, Vector2.zero),
             new Vector2(0, 1), new Vector2(0, 1), new Vector2(0, 0.5f), new Vector2(L.Margin, -68), new Vector2(200, 32));
-        var tt = MakeText(title, "Reels", 30, Color.white, art.font, TextAnchor.MiddleLeft);
+        var tt = MakeText(title, "Reals", 30, Color.white, art.font, TextAnchor.MiddleLeft);   // the game's own spelling
         tt.fontStyle = FontStyle.Bold;
         SoftShadow(tt.gameObject);
         var cam = Place(NewUI("Camera", chrome, Vector2.zero, Vector2.zero),
@@ -978,6 +1058,8 @@ public static class PhoneSceneBuilder
 
         puzzle.flashbang = p.flashbang;
         puzzle.solveOnView = p.solveOnView;
+        puzzle.replayOnView = p.replayOnView;
+        if (p.viewDelay > 0f) puzzle.viewDelay = p.viewDelay;
         puzzle.countsForProgress = !p.notCounted;
         if (p.takeToSolve != null && started.TryGetValue(p.takeToSolve, out var taken)) puzzle.solveWhenTaken = taken;
 

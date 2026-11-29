@@ -43,6 +43,8 @@ public class Sfx : MonoBehaviour
             pool.Add(src); basePitch.Add(1f);
         }
         Build();
+        // Real recordings in Resources/Sfx/<name> replace or add clips ("scroll" = the Holy Huss).
+        foreach (var c in Resources.LoadAll<AudioClip>("Sfx")) clips[c.name] = c;
         foreach (var o in overrides) if (o.clip && !string.IsNullOrEmpty(o.name)) clips[o.name] = o.clip;
     }
 
@@ -50,6 +52,12 @@ public class Sfx : MonoBehaviour
     {
         if (!Instance || !Instance.clips.TryGetValue(name, out var clip)) return;
         var s = Instance;
+        // A free voice if there is one, so a new sound doesn't cut one still playing; else the oldest.
+        for (int k = 0; k < s.pool.Count; k++)
+        {
+            int i = (s.next + k) % s.pool.Count;
+            if (!s.pool[i].isPlaying) { s.next = i; break; }
+        }
         var src = s.pool[s.next];
         s.basePitch[s.next] = pitch;
         s.next = (s.next + 1) % s.pool.Count;

@@ -48,7 +48,16 @@ public class DropTarget : MonoBehaviour
     void Awake()
     {
         pulse = GetComponentInChildren<HintPulse>(true);
-        if (blockedBy) blockedBy.onLeftOrigin += _ => blocked = false;
+        if (blockedBy)
+        {
+            // The hint shows once the blocker is gone (it would peek out around the banana).
+            if (hint) hint.SetActive(false);
+            blockedBy.onLeftOrigin += _ =>
+            {
+                blocked = false;
+                if (hint && !Done) hint.SetActive(true);
+            };
+        }
         ShowCount();
     }
 

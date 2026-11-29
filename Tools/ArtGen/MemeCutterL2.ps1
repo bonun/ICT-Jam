@@ -1,6 +1,10 @@
 # Level 2: cuts the meme images out of the Level 2 design slides (Tools/ArtGen/slides/*.jpg) and
 # builds the feed pictures and item stickers. Real images only (no drawn shapes).
 #
+# SUPERSEDED: the team's own Level 2 art is imported with ImportArtL2.ps1, and the drop spots in
+# PhoneSceneBuilder now line up with that art. Running this script (without -Out) overwrites the
+# team's art with these slide cuts; use -Out <folder> to try it without touching Assets.
+#
 #   powershell -ExecutionPolicy Bypass -File Tools/ArtGen/MemeCutterL2.ps1             # writes Assets/Art/...
 #   powershell -ExecutionPolicy Bypass -File Tools/ArtGen/MemeCutterL2.ps1 -Preview    # also preview sheets
 #   ... -Out <folder>   writes everything to <folder> instead (for trying crops)

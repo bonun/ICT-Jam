@@ -1,10 +1,10 @@
 fileFormatVersion: 2
-guid: 89ecd14eabfb3b544a1a3406ff199520
+guid: 42b1e2f753902a34096705de782377df
 TextureImporter:
   internalIDToNameTable:
   - first:
-      213: -2330913368295675471
-    second: fun_solved_0
+      213: -4137107016666026196
+    second: gudon_solved_0
   externalObjects: {}
   serializedVersion: 13
   mipmaps:
@@ -99,7 +99,7 @@ TextureImporter:
     androidETC2FallbackOverride: 0
     forceMaximumCompressionQuality_BC6H_BC7: 0
   - serializedVersion: 4
-    buildTarget: Android
+    buildTarget: WebGL
     maxTextureSize: 2048
     resizeAlgorithm: 0
     textureFormat: -1
@@ -115,13 +115,13 @@ TextureImporter:
     serializedVersion: 2
     sprites:
     - serializedVersion: 2
-      name: fun_solved_0
+      name: gudon_solved_0
       rect:
         serializedVersion: 2
         x: 0
         y: 0
-        width: 762
-        height: 1548
+        width: 508
+        height: 1032
       alignment: 0
       pivot: {x: 0, y: 0}
       border: {x: 0, y: 0, z: 0, w: 0}
@@ -130,8 +130,8 @@ TextureImporter:
       physicsShape: []
       tessellationDetail: -1
       bones: []
-      spriteID: 1b9e68824aee6afd0800000000000000
-      internalID: -2330913368295675471
+      spriteID: c2f68d1761b0696c0800000000000000
+      internalID: -4137107016666026196
       vertices: []
       indices: 
       edges: []
@@ -150,7 +150,7 @@ TextureImporter:
     spriteCustomMetadata:
       entries: []
     nameFileIdTable:
-      fun_solved_0: -2330913368295675471
+      gudon_solved_0: -4137107016666026196
   mipmapLimitGroupName: 
   pSDRemoveMatte: 0
   userData: 

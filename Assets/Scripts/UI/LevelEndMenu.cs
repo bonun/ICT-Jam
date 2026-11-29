@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
@@ -9,6 +9,8 @@ using UnityEngine.UI;
 ///   Next Level : the next scene in the build order (greyed out "coming soon" if there is none)
 ///   Retry      : this level again (fade)
 ///   Main Menu  : back to the menu with the exit cutscene
+/// The last level instead shows "ALL LEVELS COMPLETE!" with a countdown and, 5 s after the clear,
+/// exits the game like Settings > Exit Game (exit cutscene, then quit; WebGL: back to the menu).
 /// Created automatically in any scene with a LevelProgress; no scene setup needed.
 /// </summary>
 public class LevelEndMenu : MonoBehaviour
@@ -16,7 +18,6 @@ public class LevelEndMenu : MonoBehaviour
     public float showDelay = 3.2f;            // after the clear banner and its confetti
 
     static LevelEndMenu instance;
-    Font font;
     RectTransform bar;
     CanvasGroup group;
 
@@ -35,10 +36,50 @@ public class LevelEndMenu : MonoBehaviour
 
     void Start()
     {
-        var anyText = FindAnyObjectByType<Text>();
-        font = anyText ? anyText.font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         var progress = LevelProgress.Instance ? LevelProgress.Instance : FindAnyObjectByType<LevelProgress>();
-        if (progress) progress.onLevelClear.AddListener(() => StartCoroutine(Show()));
+        if (progress) progress.onLevelClear.AddListener(Cleared);
+    }
+
+    public float autoExitDelay = 5f;          // last level: seconds from the clear to the exit
+
+    void Cleared()
+    {
+        // The last level (nothing after it in the build order): no options, the game ends by
+        // itself 5 s later, the same way as Settings > Exit Game (exit cutscene, then quit).
+        if (NextLevel() == null) StartCoroutine(AutoExit());
+        else StartCoroutine(Show());
+    }
+
+    IEnumerator AutoExit()
+    {
+        if (bar) yield break;
+#if UNITY_EDITOR || DEBUG
+        shown = true;
+#endif
+        BuildFinal();
+        Vector2 to = bar.anchoredPosition, from = to - new Vector2(0, 80);
+        float start = Time.unscaledTime;
+        for (float left = autoExitDelay; left > 0f; left = autoExitDelay - (Time.unscaledTime - start))
+        {
+            float t = Time.unscaledTime - start - 1.2f;        // slides up after the clear banner
+            if (t >= 0f)
+            {
+                float k = Tween.Evaluate(Ease.OutBack, Mathf.Clamp01(t / 0.35f));
+                bar.anchoredPosition = Vector2.LerpUnclamped(from, to, k);
+                group.alpha = Mathf.Clamp01(t / 0.2f);
+            }
+            else bar.anchoredPosition = from;
+            countdown.text = $"Closing the game in {Mathf.CeilToInt(left)}...";
+            yield return null;
+        }
+        if (!SceneFader.Busy) SceneFader.Quit(cutscene: true);
+    }
+
+    Text countdown;
+
+    void BuildFinal()
+    {
+        Build(final: true);
     }
 
 #if UNITY_EDITOR || DEBUG
@@ -47,7 +88,7 @@ public class LevelEndMenu : MonoBehaviour
     void Update()
     {
         var kb = UnityEngine.InputSystem.Keyboard.current;
-        if (!shown && kb != null && kb.f9Key.wasPressedThisFrame) { showDelay = 0f; StartCoroutine(Show()); }
+        if (!shown && kb != null && kb.f9Key.wasPressedThisFrame) { showDelay = 0f; Cleared(); }
     }
 #endif
 
@@ -81,78 +122,73 @@ public class LevelEndMenu : MonoBehaviour
         bar.anchoredPosition = to;
         group.alpha = 1f;
         group.interactable = group.blocksRaycasts = true;
+        if (firstButton && UnityEngine.EventSystems.EventSystem.current)
+            UnityEngine.EventSystems.EventSystem.current.SetSelectedGameObject(firstButton.gameObject);
     }
 
-    void Build()
+    // Instagram look, like the main menu and Settings: a dark rounded card with
+    //   Next Level = the gradient pill (same as START), Retry = white text row,
+    //   Main Menu = red text row (same as Exit Game).
+    void Build(bool final = false)
     {
-        var canvasGO = new GameObject("LevelEndCanvas", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
-        canvasGO.transform.SetParent(transform, false);
-        var canvas = canvasGO.GetComponent<Canvas>();
-        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        canvas.sortingOrder = 505;                         // over the game, under Settings
-        var scaler = canvasGO.GetComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1920, 1080);
-        scaler.matchWidthOrHeight = 0.5f;
-        var root = (RectTransform)canvasGO.transform;
+        var safe = IgUI.OverlayCanvas("LevelEndCanvas", transform, 505, raycaster: true);   // over the game, under Settings
 
-        bar = (RectTransform)new GameObject("Options", typeof(RectTransform)).transform;
-        bar.SetParent(root, false);
-        bar.anchorMin = bar.anchorMax = new Vector2(0.5f, 0);
-        bar.pivot = new Vector2(0.5f, 0);
-        bar.anchoredPosition = new Vector2(0, 48);
-        bar.sizeDelta = new Vector2(1060, 150);
-        bar.gameObject.AddComponent<Image>().color = new Color(0.06f, 0.07f, 0.1f, 0.92f);
+        bar = IgUI.Place(IgUI.Rect("Options", safe), new Vector2(0.5f, 0), new Vector2(0, 48), new Vector2(1000, 180));
+        IgUI.Panel(bar, IgUI.Surface, 24, raycast: true);
         group = bar.gameObject.AddComponent<CanvasGroup>();
         group.alpha = 0f;
         group.interactable = group.blocksRaycasts = false;
 
-        var title = Label(Child("Title", bar, new Vector2(0.5f, 1), new Vector2(0, -10), new Vector2(1000, 40)), "LEVEL COMPLETE!", 28);
-        title.fontStyle = FontStyle.Bold;
-        title.color = new Color(1f, 0.85f, 0.3f);
+        var titleRt = IgUI.Place(IgUI.Rect("Title", bar), new Vector2(0.5f, 1), new Vector2(0, -22), new Vector2(940, 48));
+        IgUI.Label(titleRt, final ? "All levels complete!" : "Level complete!", IgUI.SizeTitle - 2, IgUI.Text, true);
+
+        if (final)
+        {
+            // Last level: just the countdown to the automatic exit.
+            var cd = IgUI.Place(IgUI.Rect("Countdown", bar), new Vector2(0.5f, 0), new Vector2(0, 44), new Vector2(940, 50));
+            countdown = IgUI.Label(cd, "", IgUI.SizeBody, IgUI.TextMuted, false);
+            return;
+        }
 
         string next = NextLevel();
-        AddButton(0, next != null ? "Next Level" : "Next Level (soon)", new Color(1f, 0.33f, 0.4f),
-                  next != null ? (UnityEngine.Events.UnityAction)(() => SceneFader.FadeToScene(next)) : null);
-        AddButton(1, "Retry", new Color(1, 1, 1, 0.16f), () => SceneFader.FadeToScene(SceneManager.GetActiveScene().name));
-        AddButton(2, "Main Menu", new Color(1, 1, 1, 0.16f), () => SceneFader.CutsceneToScene(SceneFader.MenuScene));
+        var nextRt = Slot(bar, "NextLevel", 0);
+        Button nextBtn;
+        if (next != null)
+        {
+            nextBtn = IgUI.Button(nextRt, "Next Level", IgUI.Style.Gradient, () => { if (!SceneFader.Busy) SceneFader.FadeToScene(next); }, IgUI.SizeButton - 2);
+            nextBtn.gameObject.AddComponent<MenuButtonMotion>().breathe = true;
+        }
+        else
+        {
+            nextBtn = IgUI.Button(nextRt, "Next Level (soon)", IgUI.Style.Secondary, null, IgUI.SizeBody);
+            nextBtn.interactable = false;
+        }
+        var retry = IgUI.Button(Slot(bar, "Retry", 1), "Retry", IgUI.Style.Plain,
+                                () => { if (!SceneFader.Busy) SceneFader.FadeToScene(SceneManager.GetActiveScene().name); }, IgUI.SizeButton - 2);
+        var menu = IgUI.Button(Slot(bar, "MainMenu", 2), "Main Menu", IgUI.Style.Destructive,
+                               () => { if (!SceneFader.Busy) SceneFader.CutsceneToScene(SceneFader.MenuScene); }, IgUI.SizeButton - 2);
+        foreach (var b in new Selectable[] { retry, menu }) b.gameObject.AddComponent<MenuButtonMotion>();
+
+        // Keyboard / gamepad: left/right walks the row (wrapping), Next Level selected first.
+        var row = new System.Collections.Generic.List<Selectable>();
+        if (nextBtn.interactable) row.Add(nextBtn);
+        row.Add(retry); row.Add(menu);
+        for (int i = 0; i < row.Count; i++)
+            row[i].navigation = new Navigation
+            {
+                mode = Navigation.Mode.Explicit,
+                selectOnLeft = row[(i - 1 + row.Count) % row.Count],
+                selectOnRight = row[(i + 1) % row.Count],
+            };
+        firstButton = row[0];
     }
 
-    void AddButton(int i, string label, Color color, UnityEngine.Events.UnityAction action)
-    {
-        var r = Child(label, bar, new Vector2(0.5f, 0), new Vector2(-340 + i * 340, 22), new Vector2(310, 70));
-        r.pivot = new Vector2(0.5f, 0);
-        var img = r.gameObject.AddComponent<Image>();
-        img.color = color;
-        var b = r.gameObject.AddComponent<Button>();
-        var t = Label(r, label, 28);
-        t.fontStyle = FontStyle.Bold;
-        if (action != null) b.onClick.AddListener(() => { if (!SceneFader.Busy) action(); });
-        else { b.interactable = false; img.color = new Color(1, 1, 1, 0.06f); t.color = new Color(1, 1, 1, 0.4f); }
-    }
+    Selectable firstButton;
 
-    static RectTransform Child(string name, RectTransform parent, Vector2 anchor, Vector2 pos, Vector2 size)
+    // One of three button slots along the bottom of the card.
+    static RectTransform Slot(RectTransform card, string name, int i)
     {
-        var r = (RectTransform)new GameObject(name, typeof(RectTransform)).transform;
-        r.SetParent(parent, false);
-        r.anchorMin = r.anchorMax = anchor;
-        r.pivot = new Vector2(0.5f, anchor.y);
-        r.anchoredPosition = pos;
-        r.sizeDelta = size;
-        return r;
-    }
-
-    Text Label(RectTransform parent, string s, int size)
-    {
-        var r = (RectTransform)new GameObject("Label", typeof(RectTransform)).transform;
-        r.SetParent(parent, false);
-        r.anchorMin = Vector2.zero; r.anchorMax = Vector2.one;
-        r.offsetMin = r.offsetMax = Vector2.zero;
-        var t = r.gameObject.AddComponent<Text>();
-        t.font = font; t.text = s; t.fontSize = size; t.alignment = TextAnchor.MiddleCenter;
-        t.color = Color.white; t.raycastTarget = false;
-        t.horizontalOverflow = HorizontalWrapMode.Overflow;
-        t.verticalOverflow = VerticalWrapMode.Overflow;
-        return t;
+        var rt = IgUI.Place(IgUI.Rect(name, card), new Vector2(0.5f, 0), new Vector2(-310 + i * 310, 30), new Vector2(280, 68));
+        return rt;
     }
 }

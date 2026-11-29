@@ -39,6 +39,8 @@ public class DraggableItem : MonoBehaviour,
     public UnityEvent<PhoneScreen> onMovedToPhone;
     /// <summary>Fires once the item has left its starting parent for good (e.g. taken out of a comment).</summary>
     public event System.Action<DraggableItem> onLeftOrigin;
+    /// <summary>Fires when a drag lifts the item; onReturned when a fly-back has put it back in place.</summary>
+    public event System.Action<DraggableItem> onPickedUp, onReturned;
 
     /// <summary>The image that shows the item (for flashes and after-images).</summary>
     public Image Art => visual && visual.art ? visual.art : GetComponent<Image>();
@@ -110,6 +112,7 @@ public class DraggableItem : MonoBehaviour,
             visual.hideRestShadow = false;               // once taken off, it is an ordinary item
         }
         lastTrail = rect.position;
+        onPickedUp?.Invoke(this);
 
         // Worn item (bigger / tilted on its post): ease to the carry size, upright, under the finger.
         if (carrySize != Vector2.zero && (rect.sizeDelta != carrySize || rect.localRotation != Quaternion.identity))
@@ -324,6 +327,7 @@ public class DraggableItem : MonoBehaviour,
             rect.localRotation = startRot;
             rect.localScale = startScale;
             if (visual) visual.hideRestShadow = startHideShadow;
+            onReturned?.Invoke(this);
         }
         yield return new WaitForSecondsRealtime(0.12f);
         if (visual) visual.Loose = false;

@@ -20,6 +20,7 @@ public class FeedSound : MonoBehaviour
     float fade;
     PhoneScreen[] phones;
     PhoneScreen pointed;                       // the phone under the mouse (or the last one)
+    bool wantLoop = true;                      // the current post's PostSound.loop
     Camera uiCamera;
 
     void Awake()
@@ -53,7 +54,9 @@ public class FeedSound : MonoBehaviour
             {
                 src.Stop();
                 src.clip = want;
+                src.loop = wantLoop;
                 if (want) src.Play();
+                if (want && !wantLoop) fade = 1f;          // a one-shot starts at full volume (the bang)
             }
         }
         else if (want) fade = Mathf.MoveTowards(fade, 1f, step);
@@ -79,10 +82,16 @@ public class FeedSound : MonoBehaviour
     AudioClip Current()
     {
         if (!pointed || pointed.PageCount == 0) return null;
+        if (ClipVideo.Audible) return null;                // Level 3: the evidence clip's own sound plays
         var page = pointed.CurrentPage;
         var sound = page ? page.GetComponent<PostSound>() : null;
         if (!sound) return null;
+        wantLoop = sound.loop;
         var puzzle = page.GetComponent<FeedPuzzle>();
-        return puzzle && puzzle.Solved ? sound.after : sound.before;
+        var clip = puzzle && puzzle.Solved ? sound.after : sound.before;
+        // A one-shot belongs to its moment (the flashbang): once it would have finished, don't
+        // start it again just because the mouse came back to this phone.
+        if (!sound.loop && clip && puzzle && puzzle.Solved && Time.unscaledTime - puzzle.SolvedAt > clip.length) return null;
+        return clip;
     }
 }
